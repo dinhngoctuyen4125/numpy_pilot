@@ -39,9 +39,22 @@ from pathlib import Path
 
 SEED = 42
 RATIOS = {"train": 0.7, "dev": 0.1, "test": 0.2}
+
+
+def deprecated_call_api(sample):
+    apis = sample["deprecated api"]
+    name = sample["api_call"].partition("(")[0].strip().rstrip("\\").strip()
+    canonical = sample.get("alias dict", {}).get(name, name)
+    if canonical in apis:
+        return canonical
+    if len(apis) == 1:
+        return apis[0]
+    raise ValueError(f"Cannot identify deprecated API in api_call: {sample['api_call']}")
+
+
 # side -> (file, accessor of the api that the sample's api_call belongs to)
 SIDES = {
-    "O": ("O_all.json", lambda s: s["deprecated api"][0]),
+    "O": ("O_all.json", deprecated_call_api),
     "U": ("U_all.json", lambda s: s["replacement api"]),
 }
 HERE = Path(__file__).resolve().parent
@@ -68,6 +81,7 @@ def build_mappings(evo):
         miles = {x["version"]: x for x in m["milestones"]}
         maps[m["mapping_id"]] = {
             "deprecated": m["seed"]["deprecated_api"],
+            "replacement": m["seed"]["replacement_api"],
             "milestones": miles,
             "order": sorted(miles, key=vkey),
         }
@@ -105,11 +119,13 @@ def top_level_keywords(api_call):
 
 def load_samples(maps):
     by_dep = {m["deprecated"]: mid for mid, m in maps.items()}
+    by_repl = {m["replacement"]: mid for mid, m in maps.items()}
     samples, unusable, repaired = [], [], []
     for side, (fname, get_api) in SIDES.items():
         for i, s in enumerate(load(fname)):
             sid = f"{side}:{i}"
             fn, pi, ac = s["function"], s["probing input"], s["api_call"]
+            api = get_api(s)
             if not fn.startswith(pi) or not fn[len(pi):]:
                 if not ac or fn.count(ac) != 1:
                     unusable.append(sid)
@@ -118,9 +134,12 @@ def load_samples(maps):
                 repaired.append(sid)
             samples.append({
                 "sample_id": sid, "side": side,
-                "mapping_id": by_dep[s["deprecated api"][0]],
-                "api": get_api(s), "api_call": ac,
-                "function": fn, "probing_input": pi, "completion": fn[len(pi):],
+                "mapping_id": by_dep[api] if side == "O" else by_repl[s["replacement api"]],
+                "deprecated_api": s["deprecated api"],
+                "replacement_api": s["replacement api"],
+                "api": api, "api_call": ac,
+                "alias_dict": s["alias dict"],
+                "function": fn, "probing_input": pi,
                 "versions": set(s["versions"]),
             })
     return samples, unusable, repaired
@@ -145,13 +164,21 @@ def stage_rows(samples, maps, stage, target):
         api = s["api"]
         evidence = bool(added) and any((api, k) in added for k in top_level_keywords(s["api_call"]))
         rows.append({
-            "stage": stage, "target_version": target,
-            "sample_id": s["sample_id"], "side": s["side"], "mapping_id": s["mapping_id"],
-            "api_call": s["api_call"], "probing_input": s["probing_input"],
+            # Pilot fields, alphabetically.
             "api_status": status[api],
-            "effective_milestone": eff,
             "change_evidence": evidence,
-            "completion": s["completion"],
+            "mapping_id": s["mapping_id"],
+            "milestone": eff,
+            "sample_id": s["sample_id"],
+            "side": s["side"],
+            "stage": stage,
+            # Fields retained from *_all.json, in their source order.
+            "function": s["function"],
+            "alias_dict": s["alias_dict"],
+            "probing_input": s["probing_input"],
+            "deprecated_api": s["deprecated_api"],
+            "replacement_api": s["replacement_api"],
+            "api_call": s["api_call"],
         })
     return rows
 

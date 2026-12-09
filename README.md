@@ -22,9 +22,12 @@
 - `build_numpy_pilot.py`: script sinh dữ liệu (cần dữ liệu nguồn ở thư mục cha, xem trên). Chạy `python build_numpy_pilot.py` tại thư mục này (thêm `--out <thư mục>` để ghi chỗ khác). Kết quả xác định (seed 42).
 - `data/migration_evolution.json`: lịch sử thay đổi của 3 cặp API.
 - `data/stages/T0.json … T7.json`: dữ liệu từng mốc.
+- Mỗi dòng stage có `function`, `deprecated_api` (mảng), `replacement_api` (chuỗi) và `alias_dict` (toàn bộ ánh xạ alias), lấy nguyên từ `O_all.json`/`U_all.json`; bộ chấm phía O chấp nhận API thuộc mảng, phía U chấp nhận API thay thế.
+- Trong mỗi dòng stage, các trường do pilot tạo đứng đầu theo thứ tự alphabet; các trường lấy từ `*_all.json` đứng sau theo thứ tự xuất hiện trong file nguồn.
 - `summary.json`: seed, chính sách chia, số lượng theo từng nhóm và từng mốc.
 - `eval_api_choice.py`: đo hành vi chọn API của model chưa fine-tune (xem phần "Baseline hành vi chọn API").
 - `eval_api_choice_hints.py`: chạy smoke với hint version, tên API, hoặc cả hai.
+- `score_api_usage.py`: chấm API đúng và khả năng khớp signature từ `generations.json` mà không cần chạy lại model.
 - `run_eval_api_choice.sh`: script Slurm chạy baseline `full`/`smoke` hoặc smoke có hint.
 
 ## Các mốc
@@ -38,8 +41,8 @@
 
 ## Cấu trúc file stage và mẫu
 - File stage: `stage`, `target_version`, `train`, `dev`, `test`.
-- Mỗi mẫu: `stage`, `target_version`, `sample_id` (ví dụ `U:123`), `side`, `mapping_id`, `api_call`, `probing_input`, `api_status`, `effective_milestone`, `change_evidence`, `completion`.
-- `completion` là phần còn lại của `function` sau `probing_input`.
+- Mỗi mẫu: `api_status`, `change_evidence`, `mapping_id`, `milestone`, `sample_id` (ví dụ `U:123`), `side`, `stage`, `function`, `alias_dict`, `probing_input`, `deprecated_api`, `replacement_api`, `api_call`.
+- `target_version` chỉ lưu ở cấp file; `milestone` của mẫu là mốc thay đổi gần nhất của cặp API tại version đích và có thể khác `target_version`.
 - `api_status`: trạng thái của API trong lời gọi tại milestone hiệu lực (active/deprecated).
 - `change_evidence`: true nếu lời gọi truyền theo keyword một tham số vừa được thêm đúng ở mốc đó (chỉ xét keyword của lời gọi ngoài cùng). Không giới hạn việc mẫu thuộc tập nào.
 
@@ -104,7 +107,7 @@ sbatch run_eval_api_choice.sh smoke both
 - `version`: thêm `Target NumPy version: <target_version>`; sinh 200 prompt vì T0 và T1 có version khác nhau.
 - `api`: thêm dòng như `API hint: np.product`, lấy phần trước dấu `(` của `api_call`; sinh 100 prompt và dùng lại giữa T0/T1.
 - `both`: thêm cả hai dòng; sinh 200 prompt. Hint API là tên API đáp án, không dùng nội dung `completion` trong prompt.
-- Kết quả tách vào `hint_smoke/version/`, `hint_smoke/api/`, `hint_smoke/both/`, mỗi thư mục có `generations.json` và `api_choice_summary.json`.
+- Kết quả tách vào `hint_smoke/version/`, `hint_smoke/api/`, `hint_smoke/both/`, mỗi thư mục có `generations.json`, `api_choice_summary.json` và hai file độ đo mới.
 
 Chạy full: toàn bộ mẫu trong `data/stages/` (T0–T7), kết quả vào `baseline/`:
 ```
@@ -118,7 +121,11 @@ Các tùy chọn khác của `eval_api_choice.py`: `--model`, `--dtype` (`auto`/
 
 ### Kết quả (trong thư mục output)
 - `api_choice_summary.json`: theo từng mốc, tách O/U: số lượng và tỉ lệ `old` / `replacement` / `other`.
-- `generations.json`: mỗi mẫu một bản ghi gồm `sample_id`, `side`, `mapping_id`, `split`, `stages`, `gold_api_call`, `generated_text`, `generated_call`, `label`, `other_reason`, `probing_input`, `prompt`, `gold_completion`.
+- `generations.json`: mỗi mẫu một bản ghi gồm `sample_id`, `side`, `mapping_id`, `split`, `stages`, `gold_api_call`, `generated_text`, `generated_call`, `label`, `other_reason`, `probing_input`, `prompt`.
+- `api_metrics_summary.json`: theo từng mốc và phía O/U, in `API x/n` (đúng API của phía O hoặc U) và `signature z/x` (trong x lời gọi đúng API, có z lời gọi khớp signature tĩnh).
+- `api_metrics_records.json`: quyết định cho từng mẫu, gồm API mong đợi, API nhận diện, alias, signature được dùng và lý do nếu không xác định được.
+- Chỉ xét câu lệnh code đầu tiên (bỏ khung Markdown nếu có). Alias lấy từ `alias_dict` của dòng stage, lọc theo cặp API đang chấm. Signature lấy từ milestone hiệu lực trong `data/migration_evolution.json`, gồm cả signature wrapper `*args, **kwargs` nếu được khai báo. Chấm đạt khi các đối số có thể bind vào signature đó; với `*args`/`**kwargs` động, chỉ cần tồn tại một cách khai triển hợp lệ. Đây là kiểm tra hình dạng lời gọi, không chạy code hay kiểm tra kiểu dữ liệu. Lời gọi không phân tích được được tính vào `unknown`, không tính vào z.
+- Để chấm lại file đã sinh trên Kaggle mà không chạy model: `python score_api_usage.py --input baseline_smoke` (tương tự với `hint_smoke/version`, `hint_smoke/api`, `hint_smoke/both`).
 
 ## Trạng thái hiện tại
 - Dữ liệu pilot (`data/stages/`, `summary.json`) đã sinh xong và đã kiểm tra (chia một lần, không rò rỉ giữa các mốc).

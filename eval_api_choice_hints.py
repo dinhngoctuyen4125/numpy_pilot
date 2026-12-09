@@ -82,7 +82,6 @@ def main():
         "prompt": sample["prompt"],
         "probing_input": sample["probing_input"],
         "gold_api_call": sample["api_call"],
-        "gold_completion": sample["completion"],
         "generated_text": generated[task_id],
         "generated_call": base.first_statement(generated[task_id]),
         "label": labels[task_id][0],
@@ -115,6 +114,9 @@ def main():
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "generations.json").write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
     (args.out_dir / "api_choice_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    from score_api_usage import write_scores
+    write_scores(records, args.out_dir, args.stages_dir,
+                 base.HERE / "data" / "migration_evolution.json")
     for stage, block in summary["stages"].items():
         for side in ("O", "U"):
             if side in block:

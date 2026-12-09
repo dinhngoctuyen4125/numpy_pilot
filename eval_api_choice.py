@@ -182,7 +182,6 @@ def main():
         "generated_call": first_statement(generated[i]),
         "label": labels[i][0], "other_reason": labels[i][1],
         "probing_input": s["probing_input"], "prompt": build_prompt(s["probing_input"]),
-        "gold_completion": s["completion"],
     } for i, s in samples.items()]
 
     summary = {"model": args.model, "dtype": args.resolved_dtype,
@@ -200,6 +199,8 @@ def main():
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for name, obj in (("generations.json", records), ("api_choice_summary.json", summary)):
         (args.out_dir / name).write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    from score_api_usage import write_scores
+    write_scores(records, args.out_dir, args.stages_dir, HERE / "data" / "migration_evolution.json")
     for stage, b in summary["stages"].items():
         for side in ("O", "U"):
             if side in b:
