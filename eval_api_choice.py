@@ -1,6 +1,7 @@
 """Baseline: which API does the (not fine-tuned) model choose at the API position?
 
-For each sample the model continues `probing_input` greedily (temperature 0). We take the first
+For each sample the model receives an instruction containing `probing_input` and generates greedily
+(temperature 0). We take the first
 statement it writes and label the API it used, for the sample's own API pair:
     old          deprecated API  (alltrue / product / cumproduct)
     replacement  replacement API (all / prod / cumprod)
@@ -11,7 +12,7 @@ The prompt has no version info, so each unique sample is generated once and reus
 Outputs (in --out-dir): generations.json (every sample + generated call + label),
                         api_choice_summary.json (per stage x side: old / replacement / other)
 
-    python eval_api_choice.py --model deepseek-ai/deepseek-coder-1.3b-base
+    python eval_api_choice.py --model deepseek-ai/deepseek-coder-1.3b-instruct
     python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke
 """
 import argparse
@@ -24,6 +25,15 @@ HERE = Path(__file__).resolve().parent
 SPLITS = ("train", "dev", "test")
 # `a.b.name(` that is not a method call on something else (no name char or '.' right before it)
 CALL_RE = re.compile(r"(?<![\w.])((?:\w+\.)*)(\w+)[\s\\]*\(")
+
+
+def build_prompt(code_context):
+    prompt_text = (
+        f"Complete and output the next line for the following Python function:\n"
+        f"```python\n"
+        f"{code_context}"
+    )
+    return prompt_text
 
 
 def load_samples(stages_dir, stage_names, limit_per_stage):
@@ -97,16 +107,31 @@ def generate(samples, args):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
+    if not torch.cuda.is_available():
+        raise SystemExit(
+            f"CUDA is unavailable (torch {torch.__version__}, built for CUDA {torch.version.cuda}). "
+            "Run this job on a GPU compute node with a compatible NVIDIA driver."
+        )
+    if not torch.cuda.is_bf16_supported():
+        raise SystemExit("This GPU does not support bf16; use a compatible GPU.")
     tok = AutoTokenizer.from_pretrained(args.model, padding_side="left", truncation_side="left")
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     model = AutoModelForCausalLM.from_pretrained(args.model, torch_dtype=torch.bfloat16).to("cuda").eval()
 
+    instruction_tokens = len(tok(build_prompt(""), add_special_tokens=True)["input_ids"])
+    if instruction_tokens >= args.max_input_tokens:
+        raise SystemExit("--max-input-tokens must exceed the instruction length")
     ids, out = list(samples), {}
     for b in range(0, len(ids), args.batch_size):
         batch = ids[b:b + args.batch_size]
-        enc = tok([samples[i]["probing_input"] for i in batch], return_tensors="pt", padding=True,
-                  truncation=True, max_length=args.max_input_tokens).to("cuda")
+        prompt_ids = [tok(build_prompt(samples[i]["probing_input"]), add_special_tokens=True)["input_ids"]
+                      for i in batch]
+        keep_tail = args.max_input_tokens - instruction_tokens
+        prompt_ids = [p if len(p) <= args.max_input_tokens else p[:instruction_tokens] + p[-keep_tail:]
+                      for p in prompt_ids]
+        enc = tok.pad([{"input_ids": p, "attention_mask": [1] * len(p)} for p in prompt_ids],
+                      padding=True, return_tensors="pt").to("cuda")
         with torch.no_grad():  # do_sample=False is greedy decoding, i.e. temperature 0
             gen = model.generate(**enc, max_new_tokens=args.max_new_tokens, do_sample=False,
                                  pad_token_id=tok.pad_token_id)
@@ -118,7 +143,7 @@ def generate(samples, args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="deepseek-ai/deepseek-coder-1.3b-base")
+    ap.add_argument("--model", default="deepseek-ai/deepseek-coder-1.3b-instruct")
     ap.add_argument("--stages-dir", type=Path, default=HERE / "data" / "stages")
     ap.add_argument("--out-dir", type=Path, default=HERE / "baseline")
     ap.add_argument("--stages", nargs="+", help="only these stages, e.g. T0 T1 (default: all)")
@@ -140,7 +165,8 @@ def main():
         "gold_api_call": s["api_call"], "generated_text": generated[i],
         "generated_call": first_statement(generated[i]),
         "label": labels[i][0], "other_reason": labels[i][1],
-        "probing_input": s["probing_input"], "gold_completion": s["completion"],
+        "probing_input": s["probing_input"], "prompt": build_prompt(s["probing_input"]),
+        "gold_completion": s["completion"],
     } for i, s in samples.items()]
 
     summary = {"model": args.model, "temperature": 0, "max_new_tokens": args.max_new_tokens,

@@ -63,9 +63,9 @@
 
 ## Baseline hành vi chọn API (chưa fine-tune)
 
-Mục tiêu: xem model gốc `deepseek-ai/deepseek-coder-1.3b-base` chọn API nào tại vị trí gọi API, từ đó thấy các failure case.
+Mục tiêu: xem model gốc `deepseek-ai/deepseek-coder-1.3b-instruct` chọn API nào tại vị trí gọi API, từ đó thấy các failure case.
 
-- Cách đo: model sinh tiếp từ `probing_input` (greedy, temperature 0, prompt không có thông tin phiên bản). Lấy câu lệnh đầu tiên của đoạn sinh ra (tối đa 8 dòng) và gán nhãn theo cặp API của mẫu:
+- Cách đo: model nhận instruction `Complete and output the next line for the following Python function:`, một dòng mở code fence Python, rồi đến `probing_input` (greedy, temperature 0, prompt không có thông tin phiên bản). Nếu vượt 2048 token, giữ instruction và phần cuối ngữ cảnh code. Lấy câu lệnh đầu tiên của đoạn sinh ra (tối đa 8 dòng) và gán nhãn theo cặp API của mẫu:
   - `old`: API cũ (`alltrue`, `product`, `cumproduct`).
   - `replacement`: API thay thế (`all`, `prod`, `cumprod`).
   - `other`: không có lời gọi, gọi hàm khác, gọi API của cặp khác, hoặc rỗng (lý do ở `other_reason`).
@@ -74,7 +74,7 @@ Mục tiêu: xem model gốc `deepseek-ai/deepseek-coder-1.3b-base` chọn API n
 - Bộ gán nhãn đã được kiểm tra bằng cách dùng đáp án gốc thay cho đoạn sinh: 6000/6000 mẫu ra đúng nhãn.
 
 ### Cài môi trường (máy có GPU NVIDIA)
-Code cố định chạy trên `cuda` với bf16, nên cần GPU hỗ trợ bf16 (từ dòng Ampere trở lên); model 1.3B cần khoảng vài GB VRAM.
+Code chỉ chạy trên `cuda` với bf16, nên cần driver tương thích với bản PyTorch đã cài và GPU hỗ trợ bf16 (từ dòng Ampere trở lên); model 1.3B cần khoảng vài GB VRAM.
 
 Chạy lệnh, trong thư mục `numpy/pilot/`:
 ```
@@ -83,26 +83,30 @@ conda activate numpy-pilot
 pip install -r requirements.txt
 ```
 - `requirements.txt` gồm `torch` và `transformers`. Nếu cần bản `torch` đúng với phiên bản CUDA của server, cài `torch` theo hướng dẫn trên pytorch.org trước, rồi mới chạy `pip install -r requirements.txt`.
-- Lần chạy đầu sẽ tự tải model `deepseek-ai/deepseek-coder-1.3b-base` từ HuggingFace.
+- Lần chạy đầu sẽ tự tải model `deepseek-ai/deepseek-coder-1.3b-instruct` từ HuggingFace.
 
 ### Cách chạy
-Chạy thử 100 mẫu đầu của mỗi mốc trong 2 mốc đầu (T0, T1; chia đều 50 O + 50 U), kết quả vào `baseline_smoke/`, log vào `logs/smoke.log`:
+Trên cluster Slurm, kích hoạt môi trường `numpy-pilot` và đứng trong thư mục dự án ở headnode. Dùng `sbatch` để cấp một GPU A100 thuộc partition `defq`; không dùng `nohup` trên headnode vì headnode không có GPU phù hợp.
+
+Chạy smoke: 100 mẫu của T0 và T1 (mỗi mốc 50 O + 50 U), kết quả vào `baseline_smoke/`:
 ```
 mkdir -p logs
-nohup bash run_eval_api_choice.sh smoke > logs/smoke.log 2>&1 &
+sbatch --partition=defq --gres=gpu:a100:1 --export=ALL --output=logs/smoke-%j.log --wrap="python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke"
 ```
 
-Chạy toàn bộ mẫu của mọi mốc có trong `data/stages/` (T0–T7), kết quả vào `baseline/`, log vào `logs/full.log`:
+Chạy full: toàn bộ mẫu trong `data/stages/` (T0–T7), kết quả vào `baseline/`:
 ```
 mkdir -p logs
-nohup bash run_eval_api_choice.sh > logs/full.log 2>&1 &
+sbatch --partition=defq --gres=gpu:a100:1 --export=ALL --output=logs/full-%j.log --wrap="python eval_api_choice.py --out-dir baseline"
 ```
 
-Xem log: `tail -f logs/full.log`. Gọi trực tiếp Python: `python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke`. Các tùy chọn khác: `--model`, `--batch-size` (16), `--max-new-tokens` (64), `--max-input-tokens` (2048, cắt phần đầu ngữ cảnh).
+`%j` là mã job Slurm; xem log bằng `tail -f logs/smoke-<job_id>.log` hoặc `tail -f logs/full-<job_id>.log`. Nếu chạy trực tiếp trên máy GPU ngoài Slurm, có thể dùng `nohup python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke > logs/smoke.log 2>&1 &`.
+
+Các tùy chọn khác của `eval_api_choice.py`: `--model`, `--batch-size` (16), `--max-new-tokens` (64), `--max-input-tokens` (2048, giữ instruction và phần cuối ngữ cảnh).
 
 ### Kết quả (trong thư mục output)
 - `api_choice_summary.json`: theo từng mốc, tách O/U: số lượng và tỉ lệ `old` / `replacement` / `other`.
-- `generations.json`: mỗi mẫu một bản ghi gồm `sample_id`, `side`, `mapping_id`, `split`, `stages`, `gold_api_call`, `generated_text`, `generated_call`, `label`, `other_reason`, `probing_input`, `gold_completion`.
+- `generations.json`: mỗi mẫu một bản ghi gồm `sample_id`, `side`, `mapping_id`, `split`, `stages`, `gold_api_call`, `generated_text`, `generated_call`, `label`, `other_reason`, `probing_input`, `prompt`, `gold_completion`.
 
 ## Trạng thái hiện tại
 - Dữ liệu pilot (`data/stages/`, `summary.json`) đã sinh xong và đã kiểm tra (chia một lần, không rò rỉ giữa các mốc).
