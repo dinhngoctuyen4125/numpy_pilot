@@ -38,13 +38,13 @@ def generated_api(generated_text, aliases, scope):
         for node in calls:
             name = dotted_name(node.func)
             if name in aliases:
-                return aliases[name], name, node, "ast"
-        return None, None, None, "ast"
+                return aliases[name], node
+        return None, None
     for match in base.CALL_RE.finditer(selected):
         name = match.group(1) + match.group(2)
         if name in aliases:
-            return aliases[name], name, None, "regex_fallback"
-    return None, None, None, "regex_fallback"
+            return aliases[name], None
+    return None, None
 
 
 def parse_signature(signature_text):
@@ -74,19 +74,20 @@ def parse_signature(signature_text):
 
 def bind_call(call, signature):
     if call is None:
-        return None, "call_not_parseable"
+        return False
     known_args = [object() for arg in call.args if not isinstance(arg, ast.Starred)]
-    known_kwargs = {keyword.arg: object() for keyword in call.keywords if keyword.arg is not None}
+    keyword_names = [keyword.arg for keyword in call.keywords if keyword.arg is not None]
+    if len(keyword_names) != len(set(keyword_names)):
+        return False
+    known_kwargs = {name: object() for name in keyword_names}
     has_star_args = any(isinstance(arg, ast.Starred) for arg in call.args)
     has_star_kwargs = any(keyword.arg is None for keyword in call.keywords)
     max_extra_args = len(signature.parameters) + 1 if has_star_args else 0
-    first_error = None
     for extra_args in range(max_extra_args + 1):
         args = known_args + [object()] * extra_args
         try:
             partial = signature.bind_partial(*args, **known_kwargs)
-        except TypeError as exc:
-            first_error = first_error or str(exc)
+        except TypeError:
             continue
         kwargs = dict(known_kwargs)
         if has_star_kwargs:
@@ -98,27 +99,16 @@ def bind_call(call, signature):
                     kwargs[parameter.name] = object()
         try:
             signature.bind(*args, **kwargs)
-        except TypeError as exc:
-            first_error = first_error or str(exc)
+        except TypeError:
+            continue
         else:
-            return True, None
-    return False, first_error or "no possible argument binding"
+            return True
+    return False
 
 
-def score_signature(call, milestone, expected_api):
+def score_signature(call, milestone, api):
     states = {state["name"]: state for state in milestone["api_states"]}
-    signatures = states[expected_api]["signatures"]
-    if not signatures:
-        return None, "no_signature", None
-    outcomes = [(signature_text, *bind_call(call, parse_signature(signature_text)))
-                for signature_text in signatures]
-    for signature_text, matches, reason in outcomes:
-        if matches is True:
-            return True, None, signature_text
-    for signature_text, matches, reason in outcomes:
-        if matches is None:
-            return None, reason, signature_text
-    return False, outcomes[0][2], outcomes[0][0]
+    return any(bind_call(call, parse_signature(text)) for text in states[api]["signatures"])
 
 
 def load_stage_rows(stages_dir, stage_names):
@@ -140,7 +130,6 @@ def score_records(records, stages_dir, migration_path, scope="first"):
     for record in records:
         for stage in record["stages"]:
             row = stage_rows[stage][record["sample_id"]]
-            mapping = mappings[row["mapping_id"]]
             deprecated_apis = row["deprecated_api"]
             replacement_api = row["replacement_api"]
             expected_apis = deprecated_apis if row["side"] == "O" else [replacement_api]
@@ -152,16 +141,16 @@ def score_records(records, stages_dir, migration_path, scope="first"):
             gold_name = row["api_call"].partition("(")[0].strip()
             if gold_name not in aliases and len(expected_apis) == 1:
                 aliases[gold_name] = expected_apis[0]
-            actual_api, _, call, _ = generated_api(
-                record["generated_text"], aliases, scope)
+            actual_api, call = generated_api(record["generated_text"], aliases, scope)
             counts = summary["stages"][stage].setdefault(
                 row["side"], {"n": 0, "correct_api": 0, "signature_match": 0})
             counts["n"] += 1
             if actual_api in expected_apis:
                 counts["correct_api"] += 1
+                mapping = mappings[row["mapping_id"]]
                 milestone = next(m for m in mapping["milestones"]
                                  if m["version"] == row["milestone"])
-                if score_signature(call, milestone, actual_api)[0] is True:
+                if score_signature(call, milestone, actual_api):
                     counts["signature_match"] += 1
     return summary
 

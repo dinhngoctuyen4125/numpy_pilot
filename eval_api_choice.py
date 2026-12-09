@@ -91,7 +91,6 @@ def generate(samples, args):
         )
     dtype_name = resolve_dtype(args.dtype, torch.cuda.get_device_capability()[0])
     dtype = torch.bfloat16 if dtype_name == "bf16" else torch.float16
-    args.resolved_dtype = dtype_name
     print(f"GPU: {torch.cuda.get_device_name(0)}; dtype: {dtype_name}", flush=True)
     tok = AutoTokenizer.from_pretrained(args.model, padding_side="left", truncation_side="left")
     if tok.pad_token is None:
