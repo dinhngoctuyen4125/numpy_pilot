@@ -99,14 +99,15 @@ def generate(samples, args):
     model = AutoModelForCausalLM.from_pretrained(args.model, torch_dtype=dtype).to("cuda").eval()
 
     ids, out = list(samples), {}
-    with tqdm(total=len(ids), desc="Generating", unit="sample", mininterval=1) as progress:
+    default_prefix = build_prompt("")
+    with tqdm(total=len(ids), desc="Generating prompts", unit="prompt", mininterval=1) as progress:
         for b in range(0, len(ids), args.batch_size):
             batch = ids[b:b + args.batch_size]
             prompt_ids = []
             for i in batch:
                 sample = samples[i]
-                prefix = sample.get("prompt_prefix", build_prompt(""))
-                prompt = sample.get("prompt", build_prompt(sample["probing_input"]))
+                prefix = sample.get("prompt_prefix", default_prefix)
+                prompt = sample["prompt"] if "prompt" in sample else build_prompt(sample["probing_input"])
                 prefix_tokens = len(tok(prefix, add_special_tokens=True)["input_ids"])
                 if prefix_tokens >= args.max_input_tokens:
                     raise SystemExit("--max-input-tokens must exceed the prompt prefix length")
@@ -124,6 +125,14 @@ def generate(samples, args):
             out.update(zip(batch, texts))
             progress.update(len(batch))
     return out
+
+
+def write_results(records, out_dir, stages_dir):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "generations.json").write_text(
+        json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
+    from score_api_usage import write_scores
+    write_scores(records, out_dir, stages_dir, HERE / "data" / "migration_evolution.json")
 
 
 def main():
@@ -152,11 +161,7 @@ def main():
         "probing_input": s["probing_input"], "prompt": build_prompt(s["probing_input"]),
     } for i, s in samples.items()]
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    (args.out_dir / "generations.json").write_text(
-        json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
-    from score_api_usage import write_scores
-    write_scores(records, args.out_dir, args.stages_dir, HERE / "data" / "migration_evolution.json")
+    write_results(records, args.out_dir, args.stages_dir)
 
 
 if __name__ == "__main__":

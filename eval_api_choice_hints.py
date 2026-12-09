@@ -1,6 +1,5 @@
 """Smoke evaluation of version, gold API-name, and combined prompt hints."""
 import argparse
-import json
 from pathlib import Path
 
 import eval_api_choice as base
@@ -84,11 +83,7 @@ def main():
         "generated_call": base.first_statement(generated[task_id]),
     } for task_id, sample in tasks.items()]
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    (args.out_dir / "generations.json").write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
-    from score_api_usage import write_scores
-    write_scores(records, args.out_dir, args.stages_dir,
-                 base.HERE / "data" / "migration_evolution.json")
+    base.write_results(records, args.out_dir, args.stages_dir)
 
 
 if __name__ == "__main__":
