@@ -1,16 +1,9 @@
-"""Baseline: which API does the (not fine-tuned) model choose at the API position?
+"""Baseline NumPy API and signature evaluation for the model without fine-tuning.
 
-For each sample the model receives an instruction containing `probing_input` and generates greedily
-(temperature 0). We take the first
-statement it writes and label the API it used, for the sample's own API pair:
-    old          deprecated API  (alltrue / product / cumproduct)
-    replacement  replacement API (all / prod / cumprod)
-    other        no call, another function, another pair's API, or empty output
-Results are counted per stage and per source side (O = old-API samples, U = new-API samples).
-The prompt has no version info, so each unique sample is generated once and reused by all stages.
+Each unique sample is generated once and reused across stages. Scores count correct
+API calls and signature matches separately for the O and U sides of each stage.
 
-Outputs (in --out-dir): generations.json (every sample + generated call + label),
-                        api_choice_summary.json (per stage x side: old / replacement / other)
+Outputs (in --out-dir): generations.json and api_metrics_summary.json.
 
     python eval_api_choice.py --model deepseek-ai/deepseek-coder-1.3b-instruct
     python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke
@@ -64,11 +57,6 @@ def load_samples(stages_dir, stage_names, limit_per_stage):
     return samples, ids_of, targets
 
 
-# the 3 API pairs of the pilot: mapping_id -> (old API, replacement API), last name segment only
-API_PAIRS = {1: ("alltrue", "all"), 2: ("cumproduct", "cumprod"), 3: ("product", "prod")}
-API_NAMES = {name: (mid, kind) for mid, pair in API_PAIRS.items() for name, kind in zip(pair, ("old", "replacement"))}
-
-
 def first_statement(text):
     """First non-blank, non-comment line, continued until its brackets are balanced (max 8 lines)."""
     lines = text.split("\n")
@@ -82,25 +70,6 @@ def first_statement(text):
         if depth <= 0:
             break
     return "\n".join(out)
-
-
-def label(sample, text):
-    """-> (label, reason). `other` has a reason: empty_output / no_call / other_call / other_pair_api."""
-    stmt = first_statement(text)
-    if not stmt.strip():
-        return "other", "empty_output"
-    # accepted prefixes: np, numpy, and the alias used by the gold call. A bare name (`all(`) is accepted only
-    # if the gold call is bare too, because bare `all(` is also the Python builtin.
-    gold = [p.rstrip(".") for p, n in CALL_RE.findall(sample["api_call"]) if n in API_NAMES]
-    ok = {"np", "numpy"} | set(gold[:1])
-    calls = [(p.rstrip("."), n) for p, n in CALL_RE.findall(stmt)]
-    found = [API_NAMES[n] for p, n in calls if n in API_NAMES and p in ok]
-    for mid, kind in found:
-        if mid == sample["mapping_id"]:
-            return kind, None
-    if found:
-        return "other", "other_pair_api"
-    return "other", ("other_call" if calls else "no_call")
 
 
 def resolve_dtype(requested, compute_major):
@@ -169,43 +138,24 @@ def main():
     ap.add_argument("--max-input-tokens", type=int, default=2048)
     args = ap.parse_args()
 
-    samples, ids_of, targets = load_samples(args.stages_dir, args.stages, args.limit_per_stage)
+    samples, ids_of, _ = load_samples(args.stages_dir, args.stages, args.limit_per_stage)
     if not samples:
         raise SystemExit(f"no samples found in {args.stages_dir}")
     generated = generate(samples, args)
 
-    labels = {i: label(s, generated[i]) for i, s in samples.items()}
     records = [{
         "sample_id": i, "side": s["side"], "mapping_id": s["mapping_id"], "split": s["split"],
         "stages": [t for t, ids in ids_of.items() if i in ids],
         "gold_api_call": s["api_call"], "generated_text": generated[i],
         "generated_call": first_statement(generated[i]),
-        "label": labels[i][0], "other_reason": labels[i][1],
         "probing_input": s["probing_input"], "prompt": build_prompt(s["probing_input"]),
     } for i, s in samples.items()]
 
-    summary = {"model": args.model, "dtype": args.resolved_dtype,
-               "temperature": 0, "max_new_tokens": args.max_new_tokens,
-               "limit_per_stage": args.limit_per_stage, "stages": {}}
-    for stage, ids in ids_of.items():
-        block = {"target_version": targets[stage]}
-        for side in sorted({samples[i]["side"] for i in ids}):
-            sel = [i for i in ids if samples[i]["side"] == side]
-            c = Counter(labels[i][0] for i in sel)
-            block[side] = {"n": len(sel), **{k: {"count": c[k], "rate": round(c[k] / len(sel), 4)}
-                                             for k in ("old", "replacement", "other")}}
-        summary["stages"][stage] = block
-
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    for name, obj in (("generations.json", records), ("api_choice_summary.json", summary)):
-        (args.out_dir / name).write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    (args.out_dir / "generations.json").write_text(
+        json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
     from score_api_usage import write_scores
     write_scores(records, args.out_dir, args.stages_dir, HERE / "data" / "migration_evolution.json")
-    for stage, b in summary["stages"].items():
-        for side in ("O", "U"):
-            if side in b:
-                v = b[side]
-                print(stage, side, v["n"], *(f"{k}={v[k]['rate']:.3f}" for k in ("old", "replacement", "other")))
 
 
 if __name__ == "__main__":

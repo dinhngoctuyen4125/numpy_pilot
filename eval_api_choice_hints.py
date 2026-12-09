@@ -1,7 +1,6 @@
 """Smoke evaluation of version, gold API-name, and combined prompt hints."""
 import argparse
 import json
-from collections import Counter
 from pathlib import Path
 
 import eval_api_choice as base
@@ -67,7 +66,6 @@ def main():
         raise SystemExit(f"no samples found in {args.stages_dir}")
     tasks, task_ids_of = build_tasks(samples, ids_of, targets, args.mode)
     generated = base.generate(tasks, args)
-    labels = {task_id: base.label(sample, generated[task_id]) for task_id, sample in tasks.items()}
 
     records = [{
         "task_id": task_id,
@@ -84,45 +82,13 @@ def main():
         "gold_api_call": sample["api_call"],
         "generated_text": generated[task_id],
         "generated_call": base.first_statement(generated[task_id]),
-        "label": labels[task_id][0],
-        "other_reason": labels[task_id][1],
     } for task_id, sample in tasks.items()]
-
-    summary = {
-        "model": args.model,
-        "dtype": args.resolved_dtype,
-        "mode": args.mode,
-        "temperature": 0,
-        "max_new_tokens": args.max_new_tokens,
-        "limit_per_stage": args.limit_per_stage,
-        "prompts_generated": len(tasks),
-        "api_hint_uses_gold_name": args.mode in ("api", "both"),
-        "stages": {},
-    }
-    for stage, task_ids in task_ids_of.items():
-        block = {"target_version": targets[stage]}
-        for side in sorted({tasks[i]["side"] for i in task_ids}):
-            selected = [i for i in task_ids if tasks[i]["side"] == side]
-            counts = Counter(labels[i][0] for i in selected)
-            block[side] = {
-                "n": len(selected),
-                **{kind: {"count": counts[kind], "rate": round(counts[kind] / len(selected), 4)}
-                   for kind in ("old", "replacement", "other")},
-            }
-        summary["stages"][stage] = block
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "generations.json").write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
-    (args.out_dir / "api_choice_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     from score_api_usage import write_scores
     write_scores(records, args.out_dir, args.stages_dir,
                  base.HERE / "data" / "migration_evolution.json")
-    for stage, block in summary["stages"].items():
-        for side in ("O", "U"):
-            if side in block:
-                result = block[side]
-                print(stage, side, result["n"],
-                      *(f"{kind}={result[kind]['rate']:.3f}" for kind in ("old", "replacement", "other")))
 
 
 if __name__ == "__main__":

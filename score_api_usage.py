@@ -5,7 +5,6 @@ import inspect
 import json
 import re
 import textwrap
-from collections import Counter
 from pathlib import Path
 
 import eval_api_choice as base
@@ -123,13 +122,12 @@ def score_signature(call, milestone, expected_api):
 
 
 def load_stage_rows(stages_dir, stage_names):
-    rows, versions = {}, {}
+    rows = {}
     for stage in stage_names:
         path = stages_dir / f"{stage}.json"
         data = json.loads(path.read_text(encoding="utf-8"))
-        versions[stage] = data["target_version"]
         rows[stage] = {row["sample_id"]: row for split in base.SPLITS for row in data[split]}
-    return rows, versions
+    return rows
 
 
 def score_records(records, stages_dir, migration_path, scope="first"):
@@ -137,15 +135,14 @@ def score_records(records, stages_dir, migration_path, scope="first"):
     mappings = {mapping["mapping_id"]: mapping for mapping in evolution}
     stage_names = sorted({stage for record in records for stage in record["stages"]},
                          key=lambda stage: int(stage[1:]))
-    stage_rows, versions = load_stage_rows(stages_dir, stage_names)
-    details = []
+    stage_rows = load_stage_rows(stages_dir, stage_names)
+    summary = {"stages": {stage: {} for stage in stage_names}}
     for record in records:
         for stage in record["stages"]:
             row = stage_rows[stage][record["sample_id"]]
             mapping = mappings[row["mapping_id"]]
             deprecated_apis = row["deprecated_api"]
             replacement_api = row["replacement_api"]
-            expected_api = deprecated_apis if row["side"] == "O" else replacement_api
             expected_apis = deprecated_apis if row["side"] == "O" else [replacement_api]
             aliases = {name: canonical for name, canonical in row["alias_dict"].items()
                        if canonical in deprecated_apis or canonical == replacement_api}
@@ -155,57 +152,33 @@ def score_records(records, stages_dir, migration_path, scope="first"):
             gold_name = row["api_call"].partition("(")[0].strip()
             if gold_name not in aliases and len(expected_apis) == 1:
                 aliases[gold_name] = expected_apis[0]
-            actual_api, generated_name, call, parse_method = generated_api(
+            actual_api, _, call, _ = generated_api(
                 record["generated_text"], aliases, scope)
-            correct = actual_api in expected_apis
-            signature_match, signature_reason, signature_used = None, None, None
-            if correct:
+            counts = summary["stages"][stage].setdefault(
+                row["side"], {"n": 0, "correct_api": 0, "signature_match": 0})
+            counts["n"] += 1
+            if actual_api in expected_apis:
+                counts["correct_api"] += 1
                 milestone = next(m for m in mapping["milestones"]
                                  if m["version"] == row["milestone"])
-                signature_match, signature_reason, signature_used = score_signature(call, milestone, actual_api)
-            details.append({
-                "stage": stage,
-                "target_version": versions[stage],
-                "sample_id": record["sample_id"],
-                "side": row["side"],
-                "expected_api": expected_api,
-                "generated_api": actual_api,
-                "generated_name": generated_name,
-                "correct_api": correct,
-                "signature_match": signature_match,
-                "signature_reason": signature_reason,
-                "signature_used": signature_used,
-                "parse_method": parse_method,
-            })
-    summary = {"scope": scope, "signature_policy": "declared_signature_possible_bind", "stages": {}}
-    for stage in stage_names:
-        stage_details = [detail for detail in details if detail["stage"] == stage]
-        block = {"target_version": versions[stage]}
-        for side in ("all", "O", "U"):
-            subset = stage_details if side == "all" else [d for d in stage_details if d["side"] == side]
-            if not subset:
-                continue
-            correct = sum(d["correct_api"] for d in subset)
-            matched = sum(d["signature_match"] is True for d in subset)
-            unknown = sum(d["correct_api"] and d["signature_match"] is None for d in subset)
-            block[side] = {"n": len(subset), "correct_api": correct,
-                           "signature_match": matched, "signature_unknown": unknown}
-        summary["stages"][stage] = block
-    return summary, details
+                if score_signature(call, milestone, actual_api)[0] is True:
+                    counts["signature_match"] += 1
+    return summary
 
 
 def write_scores(records, out_dir, stages_dir, migration_path, scope="first"):
-    summary, details = score_records(records, stages_dir, migration_path, scope)
+    summary = score_records(records, stages_dir, migration_path, scope)
     (out_dir / "api_metrics_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-    (out_dir / "api_metrics_records.json").write_text(json.dumps(details, ensure_ascii=False, indent=2), encoding="utf-8")
+    for old_name in ("api_choice_summary.json", "api_metrics_records.json"):
+        (out_dir / old_name).unlink(missing_ok=True)
     for stage, block in summary["stages"].items():
-        for side in ("all", "O", "U"):
+        print(f"{stage}:")
+        for side in ("O", "U"):
             if side in block:
                 counts = block[side]
-                print(f"{stage} {side}: API {counts['correct_api']}/{counts['n']}; "
-                      f"signature {counts['signature_match']}/{counts['correct_api']}; "
-                      f"unknown={counts['signature_unknown']}")
-    return summary, details
+                print(f"- {side}: đúng API {counts['correct_api']}/{counts['n']}; "
+                      f"khớp chữ ký của mốc {counts['signature_match']}/{counts['n']}.")
+    return summary
 
 
 def main():
