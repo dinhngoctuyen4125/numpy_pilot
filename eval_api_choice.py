@@ -119,17 +119,22 @@ def generate(samples, args):
         tok.pad_token = tok.eos_token
     model = AutoModelForCausalLM.from_pretrained(args.model, torch_dtype=torch.bfloat16).to("cuda").eval()
 
-    instruction_tokens = len(tok(build_prompt(""), add_special_tokens=True)["input_ids"])
-    if instruction_tokens >= args.max_input_tokens:
-        raise SystemExit("--max-input-tokens must exceed the instruction length")
     ids, out = list(samples), {}
     for b in range(0, len(ids), args.batch_size):
         batch = ids[b:b + args.batch_size]
-        prompt_ids = [tok(build_prompt(samples[i]["probing_input"]), add_special_tokens=True)["input_ids"]
-                      for i in batch]
-        keep_tail = args.max_input_tokens - instruction_tokens
-        prompt_ids = [p if len(p) <= args.max_input_tokens else p[:instruction_tokens] + p[-keep_tail:]
-                      for p in prompt_ids]
+        prompt_ids = []
+        for i in batch:
+            sample = samples[i]
+            prefix = sample.get("prompt_prefix", build_prompt(""))
+            prompt = sample.get("prompt", build_prompt(sample["probing_input"]))
+            prefix_tokens = len(tok(prefix, add_special_tokens=True)["input_ids"])
+            if prefix_tokens >= args.max_input_tokens:
+                raise SystemExit("--max-input-tokens must exceed the prompt prefix length")
+            ids_for_prompt = tok(prompt, add_special_tokens=True)["input_ids"]
+            if len(ids_for_prompt) > args.max_input_tokens:
+                ids_for_prompt = (ids_for_prompt[:prefix_tokens]
+                                  + ids_for_prompt[-(args.max_input_tokens - prefix_tokens):])
+            prompt_ids.append(ids_for_prompt)
         enc = tok.pad([{"input_ids": p, "attention_mask": [1] * len(p)} for p in prompt_ids],
                       padding=True, return_tensors="pt").to("cuda")
         with torch.no_grad():  # do_sample=False is greedy decoding, i.e. temperature 0

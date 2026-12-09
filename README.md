@@ -24,7 +24,8 @@
 - `data/stages/T0.json … T7.json`: dữ liệu từng mốc.
 - `summary.json`: seed, chính sách chia, số lượng theo từng nhóm và từng mốc.
 - `eval_api_choice.py`: đo hành vi chọn API của model chưa fine-tune (xem phần "Baseline hành vi chọn API").
-- `run_eval_api_choice.sh`: script bash chạy `eval_api_choice.py` với cấu hình `full` hoặc `smoke`.
+- `eval_api_choice_hints.py`: chạy smoke với hint version, tên API, hoặc cả hai.
+- `run_eval_api_choice.sh`: script Slurm chạy baseline `full`/`smoke` hoặc smoke có hint.
 
 ## Các mốc
 - T0 = 1.0, T1 = 1.0.4, T2 = 1.7.0, T3 = 1.15.0, T4 = 1.17.0, T5 = 1.20.0, T6 = 1.25.0, T7 = 2.0.0.
@@ -70,7 +71,7 @@ Mục tiêu: xem model gốc `deepseek-ai/deepseek-coder-1.3b-instruct` chọn A
   - `replacement`: API thay thế (`all`, `prod`, `cumprod`).
   - `other`: không có lời gọi, gọi hàm khác, gọi API của cặp khác, hoặc rỗng (lý do ở `other_reason`).
 - Nhận diện tên hàm: chấp nhận tiền tố `np.`, `numpy.` hoặc alias của đáp án gốc; tên trần (`all(`) chỉ tính khi đáp án gốc cũng viết trần (vì `all` còn là built-in của Python).
-- Đánh giá trên train + dev + test của từng mốc, tách riêng nguồn O và U. Mỗi mẫu chỉ sinh một lần rồi dùng lại cho các mốc mẫu xuất hiện, nên kết quả sinh giống nhau giữa các mốc, chỉ khác tập mẫu (T7 chỉ có U). Muốn kết quả phụ thuộc phiên bản thì cần thêm gợi ý phiên bản vào prompt (chưa làm).
+- Đánh giá trên train + dev + test của từng mốc, tách riêng nguồn O và U. Với baseline không hint, mỗi mẫu chỉ sinh một lần rồi dùng lại cho các mốc mẫu xuất hiện, nên kết quả sinh giống nhau giữa các mốc, chỉ khác tập mẫu (T7 chỉ có U). Smoke có hint version sinh riêng cho từng mốc.
 - Bộ gán nhãn đã được kiểm tra bằng cách dùng đáp án gốc thay cho đoạn sinh: 6000/6000 mẫu ra đúng nhãn.
 
 ### Cài môi trường (máy có GPU NVIDIA)
@@ -86,13 +87,24 @@ pip install -r requirements.txt
 - Lần chạy đầu sẽ tự tải model `deepseek-ai/deepseek-coder-1.3b-instruct` từ HuggingFace.
 
 ### Cách chạy
-Trên cluster Slurm, kích hoạt môi trường `numpy-pilot` và đứng trong thư mục dự án ở headnode. `run_eval_api_choice.sh` khai báo job `numpy-api-choice` với partition `defq`, QoS `short`, thời gian 24 giờ, 1 GPU, 16 CPU và 128 GB RAM. Slurm xuất log chuẩn và log lỗi vào `logs/output_<job_id>.log` và `logs/error_<job_id>.log`. Không dùng `nohup` trên headnode vì headnode không có GPU phù hợp.
+Trên cluster Slurm, kích hoạt môi trường `numpy-pilot` và đứng trong thư mục dự án ở headnode. `run_eval_api_choice.sh` khai báo job `np-pilot` với partition `defq`, QoS `short`, thời gian 24 giờ, 1 GPU, 16 CPU và 128 GB RAM. Slurm xuất log chuẩn và log lỗi vào `logs/output_<job_id>.log` và `logs/error_<job_id>.log`. Không dùng `nohup` trên headnode vì headnode không có GPU phù hợp.
 
 Chạy smoke: 100 mẫu của T0 và T1 (mỗi mốc 50 O + 50 U), kết quả vào `baseline_smoke/`:
 ```
 mkdir -p logs
 sbatch run_eval_api_choice.sh smoke
 ```
+
+Chạy ba smoke có hint trên cùng 100 mẫu T0 và T1:
+```
+sbatch run_eval_api_choice.sh smoke version
+sbatch run_eval_api_choice.sh smoke api
+sbatch run_eval_api_choice.sh smoke both
+```
+- `version`: thêm `Target NumPy version: <target_version>`; sinh 200 prompt vì T0 và T1 có version khác nhau.
+- `api`: thêm dòng như `API hint: np.product`, lấy phần trước dấu `(` của `api_call`; sinh 100 prompt và dùng lại giữa T0/T1.
+- `both`: thêm cả hai dòng; sinh 200 prompt. Hint API là tên API đáp án, không dùng nội dung `completion` trong prompt.
+- Kết quả tách vào `hint_smoke/version/`, `hint_smoke/api/`, `hint_smoke/both/`, mỗi thư mục có `generations.json` và `api_choice_summary.json`.
 
 Chạy full: toàn bộ mẫu trong `data/stages/` (T0–T7), kết quả vào `baseline/`:
 ```
