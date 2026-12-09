@@ -10,17 +10,18 @@
 - Chia đường tiến hóa của 3 cặp API numpy thành 8 mốc phiên bản (T0–T7), mỗi mốc có tập train/dev/test để huấn luyện và đánh giá mô hình sinh code theo từng phiên bản.
 - 3 cặp API (`mapping_id`): 1 = `alltrue` → `all`, 2 = `cumproduct` → `cumprod`, 3 = `product` → `prod`. Cả 3 cặp bị deprecated ở 1.25.0 và removed ở 2.0.0.
 
-## Dữ liệu nguồn (thư mục `numpy/`)
-- `O_all.json`: mẫu dùng API cũ (side = O). `U_all.json`: mẫu dùng API mới (side = U).
-- `migration_evolution_modified.json`: các mốc (milestone) của từng cặp API, trạng thái và thay đổi tại mỗi mốc.
+## Dữ liệu nguồn
+- `../O_all.json`: mẫu dùng API cũ (side = O). `../U_all.json`: mẫu dùng API mới (side = U).
+- `data/migration_evolution.json`: các mốc (milestone) của từng cặp API, trạng thái và thay đổi tại mỗi mốc.
 - Mỗi mẫu có `function`, `probing input` (phần code đứng trước lời gọi API), `api_call`, `versions` (các phiên bản mẫu dùng được).
-- `eval_api_choice.py` và `run_eval_api_choice.sh` chỉ cần thư mục `pilot/` (đọc `stages/`), nên có thể clone riêng `pilot/` để chạy baseline trên máy khác.
-- `build_numpy_pilot.py` (sinh lại `stages/`) cần thêm dữ liệu nguồn ở thư mục cha: `../O_all.json`, `../U_all.json`, `../migration_evolution_modified.json`. Không cần nếu chỉ dùng `stages/` có sẵn.
+- `eval_api_choice.py` và `run_eval_api_choice.sh` chỉ cần thư mục `pilot/` (đọc `data/stages/`), nên có thể clone riêng `pilot/` để chạy baseline trên máy khác.
+- `build_numpy_pilot.py` (sinh lại `data/stages/`) cần thêm `../O_all.json` và `../U_all.json` ở thư mục cha. Không cần hai file đó nếu chỉ dùng `data/stages/` có sẵn.
 - Dataset đã được làm sạch: 8 mẫu có `probing input` không phải tiền tố của `function` (api_call ở dòng đầu) đã bị bỏ ở các thư viện (trong numpy là một mẫu U). Vì vậy chỉ số mẫu (`U:123`...) dịch so với bản gốc ban đầu.
 
 ## Cấu trúc thư mục
 - `build_numpy_pilot.py`: script sinh dữ liệu (cần dữ liệu nguồn ở thư mục cha, xem trên). Chạy `python build_numpy_pilot.py` tại thư mục này (thêm `--out <thư mục>` để ghi chỗ khác). Kết quả xác định (seed 42).
-- `stages/T0.json … T7.json`: dữ liệu từng mốc.
+- `data/migration_evolution.json`: lịch sử thay đổi của 3 cặp API.
+- `data/stages/T0.json … T7.json`: dữ liệu từng mốc.
 - `summary.json`: seed, chính sách chia, số lượng theo từng nhóm và từng mốc.
 - `eval_api_choice.py`: đo hành vi chọn API của model chưa fine-tune (xem phần "Baseline hành vi chọn API").
 - `run_eval_api_choice.sh`: script bash chạy `eval_api_choice.py` với cấu hình `full` hoặc `smoke`.
@@ -91,7 +92,7 @@ mkdir -p logs
 nohup bash run_eval_api_choice.sh smoke > logs/smoke.log 2>&1 &
 ```
 
-Chạy toàn bộ mẫu của mọi mốc có trong `stages/` (T0–T7), kết quả vào `baseline/`, log vào `logs/full.log`:
+Chạy toàn bộ mẫu của mọi mốc có trong `data/stages/` (T0–T7), kết quả vào `baseline/`, log vào `logs/full.log`:
 ```
 mkdir -p logs
 nohup bash run_eval_api_choice.sh > logs/full.log 2>&1 &
@@ -104,7 +105,7 @@ Xem log: `tail -f logs/full.log`. Gọi trực tiếp Python: `python eval_api_c
 - `generations.json`: mỗi mẫu một bản ghi gồm `sample_id`, `side`, `mapping_id`, `split`, `stages`, `gold_api_call`, `generated_text`, `generated_call`, `label`, `other_reason`, `probing_input`, `gold_completion`.
 
 ## Trạng thái hiện tại
-- Dữ liệu pilot (`stages/`, `summary.json`) đã sinh xong và đã kiểm tra (chia một lần, không rò rỉ giữa các mốc).
+- Dữ liệu pilot (`data/stages/`, `summary.json`) đã sinh xong và đã kiểm tra (chia một lần, không rò rỉ giữa các mốc).
 - Baseline model (`eval_api_choice.py`) chưa chạy trên GPU thật: phần gán nhãn đã kiểm tra bằng đáp án gốc, nhưng phần gọi model (`generate`) chưa được thử. Việc tiếp theo: chạy `smoke` để kiểm tra, rồi chạy `full` và xem `api_choice_summary.json` cùng các mẫu `other` trong `generations.json` để phân tích failure case.
 
 ## Lưu ý và giới hạn

@@ -119,7 +119,7 @@ def generate(samples, args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="deepseek-ai/deepseek-coder-1.3b-base")
-    ap.add_argument("--stages-dir", type=Path, default=HERE / "stages")
+    ap.add_argument("--stages-dir", type=Path, default=HERE / "data" / "stages")
     ap.add_argument("--out-dir", type=Path, default=HERE / "baseline")
     ap.add_argument("--stages", nargs="+", help="only these stages, e.g. T0 T1 (default: all)")
     ap.add_argument("--limit-per-stage", type=int, help="first N samples of each stage (half O, half U)")

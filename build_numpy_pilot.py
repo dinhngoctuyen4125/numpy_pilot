@@ -1,7 +1,7 @@
 """Build the NumPy pilot stages with ONE split shared by all stages (plan A).
 
-Inputs  (numpy/): O_all.json, U_all.json, migration_evolution_modified.json
-Outputs (--out, default: this directory): stages/T<k>.json (one per milestone version,
+Inputs: numpy/O_all.json, numpy/U_all.json, pilot/data/migration_evolution.json
+Outputs (--out, default: this directory): data/stages/T<k>.json (one per milestone version,
         in version order) and summary.json
 
 Design
@@ -46,6 +46,7 @@ SIDES = {
 }
 HERE = Path(__file__).resolve().parent
 DATA = HERE.parent  # the numpy/ directory
+MIGRATION = HERE / "data" / "migration_evolution.json"
 
 
 def vkey(v):
@@ -206,7 +207,8 @@ def main():
     ap.add_argument("--out", default=str(HERE), help="output dir (default: this directory)")
     out = Path(ap.parse_args().out)
 
-    evo = load("migration_evolution_modified.json")
+    with open(MIGRATION, encoding="utf-8") as f:
+        evo = json.load(f)
     maps = build_mappings(evo)
     targets = sorted({v for m in maps.values() for v in m["order"]}, key=vkey)
     samples, unusable, repaired = load_samples(maps)
@@ -216,7 +218,8 @@ def main():
     pool = [s for s in samples if s["sample_id"] in used]
     split, n_groups = assign_splits(pool)
 
-    (out / "stages").mkdir(parents=True, exist_ok=True)
+    stages_dir = out / "data" / "stages"
+    stages_dir.mkdir(parents=True, exist_ok=True)
     counts = {}
     for stage, (target, rows) in stages.items():
         body = {k: [] for k in RATIOS}
@@ -225,7 +228,7 @@ def main():
             k = split[r["sample_id"]]
             body[k].append(r)
             by_side[(r["side"], k)] += 1
-        with open(out / "stages" / f"{stage}.json", "w", encoding="utf-8", newline="\n") as f:
+        with open(stages_dir / f"{stage}.json", "w", encoding="utf-8", newline="\n") as f:
             json.dump({"stage": stage, "target_version": target, **body}, f, ensure_ascii=False, indent=2)
         counts[stage] = {"target_version": target, "eligible": len(rows),
                          **{k: len(v) for k, v in body.items()},
