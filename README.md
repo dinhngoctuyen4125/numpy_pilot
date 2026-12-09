@@ -1,0 +1,113 @@
+# NumPy pilot
+
+## Bối cảnh dự án
+- Dataset gồm các đoạn code dùng API của 8 thư viện (numpy, pandas, pytorch, scikit-learn, scipy, seaborn, tensorflow, transformers). Mỗi thư viện có thư mục riêng; thư mục này (`numpy/pilot/`) chỉ là pilot cho numpy.
+- Mỗi mẫu là một hàm kèm lời gọi API (`api_call`) và danh sách phiên bản thư viện mà lời gọi đó hợp lệ (`versions`).
+- Mỗi thư viện có `O_all.json` (mẫu dùng API cũ), `U_all.json` (mẫu dùng API mới), `migration_evolution.json` (đường tiến hóa từng cặp API) và `migration_evolution_modified.json` (thêm `change_severity`: major / moderate / low cho từng thay đổi; mốc trạng thái `active` không có mức này).
+- Hướng nghiên cứu: huấn luyện liên tục (continual) theo các mốc phiên bản T0 → T7, và xem model xử lý API deprecated / replacement / mismatched ra sao.
+
+## Mục đích
+- Chia đường tiến hóa của 3 cặp API numpy thành 8 mốc phiên bản (T0–T7), mỗi mốc có tập train/dev/test để huấn luyện và đánh giá mô hình sinh code theo từng phiên bản.
+- 3 cặp API (`mapping_id`): 1 = `alltrue` → `all`, 2 = `cumproduct` → `cumprod`, 3 = `product` → `prod`. Cả 3 cặp bị deprecated ở 1.25.0 và removed ở 2.0.0.
+
+## Dữ liệu nguồn (thư mục `numpy/`)
+- `O_all.json`: mẫu dùng API cũ (side = O). `U_all.json`: mẫu dùng API mới (side = U).
+- `migration_evolution_modified.json`: các mốc (milestone) của từng cặp API, trạng thái và thay đổi tại mỗi mốc.
+- Mỗi mẫu có `function`, `probing input` (phần code đứng trước lời gọi API), `api_call`, `versions` (các phiên bản mẫu dùng được).
+- `eval_api_choice.py` và `run_eval_api_choice.sh` chỉ cần thư mục `pilot/` (đọc `stages/`), nên có thể clone riêng `pilot/` để chạy baseline trên máy khác.
+- `build_numpy_pilot.py` (sinh lại `stages/`) cần thêm dữ liệu nguồn ở thư mục cha: `../O_all.json`, `../U_all.json`, `../migration_evolution_modified.json`. Không cần nếu chỉ dùng `stages/` có sẵn.
+- Dataset đã được làm sạch: 8 mẫu có `probing input` không phải tiền tố của `function` (api_call ở dòng đầu) đã bị bỏ ở các thư viện (trong numpy là một mẫu U). Vì vậy chỉ số mẫu (`U:123`...) dịch so với bản gốc ban đầu.
+
+## Cấu trúc thư mục
+- `build_numpy_pilot.py`: script sinh dữ liệu (cần dữ liệu nguồn ở thư mục cha, xem trên). Chạy `python build_numpy_pilot.py` tại thư mục này (thêm `--out <thư mục>` để ghi chỗ khác). Kết quả xác định (seed 42).
+- `stages/T0.json … T7.json`: dữ liệu từng mốc.
+- `summary.json`: seed, chính sách chia, số lượng theo từng nhóm và từng mốc.
+- `eval_api_choice.py`: đo hành vi chọn API của model chưa fine-tune (xem phần "Baseline hành vi chọn API").
+- `run_eval_api_choice.sh`: script bash chạy `eval_api_choice.py` với cấu hình `full` hoặc `smoke`.
+
+## Các mốc
+- T0 = 1.0, T1 = 1.0.4, T2 = 1.7.0, T3 = 1.15.0, T4 = 1.17.0, T5 = 1.20.0, T6 = 1.25.0, T7 = 2.0.0.
+- Mốc nào cặp API không có milestone riêng thì dùng milestone gần nhất trước đó (ví dụ cặp 2 dùng trạng thái 1.0.4 ở T2–T5).
+
+## Mẫu nào thuộc mốc nào
+- Mẫu thuộc mốc Ti nếu milestone hiệu lực của cặp API tại phiên bản đích có trong `versions` của mẫu.
+- T0–T6 gồm cả O và U (T6: O mang trạng thái `deprecated`). T7 chỉ còn mẫu U vì API cũ đã bị gỡ.
+- Không có `unlearning_negatives` (đã bỏ có chủ ý, có thể thêm lại sau).
+
+## Cấu trúc file stage và mẫu
+- File stage: `stage`, `target_version`, `train`, `dev`, `test`.
+- Mỗi mẫu: `stage`, `target_version`, `sample_id` (ví dụ `U:123`), `side`, `mapping_id`, `api_call`, `probing_input`, `api_status`, `effective_milestone`, `change_evidence`, `completion`.
+- `completion` là phần còn lại của `function` sau `probing_input`.
+- `api_status`: trạng thái của API trong lời gọi tại milestone hiệu lực (active/deprecated).
+- `change_evidence`: true nếu lời gọi truyền theo keyword một tham số vừa được thêm đúng ở mốc đó (chỉ xét keyword của lời gọi ngoài cùng). Không giới hạn việc mẫu thuộc tập nào.
+
+## Nguyên tắc chia train/dev/test
+- Chia MỘT LẦN cho mọi mốc: mỗi mẫu có đúng một nhãn, giữ nguyên ở mọi mốc nó xuất hiện. Test của mốc sau không chứa mẫu từng là train ở mốc trước.
+- Tỉ lệ 70/10/20, phân tầng theo (`side`, `mapping_id`): chia riêng 6 nhóm O1, O2, O3, U1, U2, U3 rồi ghép lại. Mốc có cả O và U thì mỗi phía đều khoảng 70/10/20, mốc chỉ có U (T7) thì chỉ chia U.
+- Chống trùng lặp: các mẫu có cùng `function` hoặc cùng `probing input` (kể cả gián tiếp) tạo thành một nhóm và luôn vào cùng một tập (5892 nhóm trên 6000 mẫu; 96 nhóm ≥ 2 mẫu ở T0, trong đó 29 nhóm có cả O và U).
+- Thuật toán tham lam, xác định theo seed 42: xáo nhóm, xếp nhóm lớn trước, mỗi nhóm vào tập làm lệch tỉ lệ mục tiêu ít nhất.
+
+## Số lượng
+
+| Mốc | Tổng | Train | Dev | Test |
+|---|---|---|---|---|
+| T0 (1.0) | 5975 | 4187 | 597 | 1191 |
+| T1 (1.0.4) | 5975 | 4187 | 597 | 1191 |
+| T2 (1.7.0) | 5993 | 4199 | 598 | 1196 |
+| T3 (1.15.0) | 5997 | 4201 | 599 | 1197 |
+| T4 (1.17.0) | 5999 | 4201 | 599 | 1199 |
+| T5 (1.20.0) | 6000 | 4202 | 599 | 1199 |
+| T6 (1.25.0) | 6000 | 4202 | 599 | 1199 |
+| T7 (2.0.0) | 3010 | 2108 | 300 | 602 |
+
+## Baseline hành vi chọn API (chưa fine-tune)
+
+Mục tiêu: xem model gốc `deepseek-ai/deepseek-coder-1.3b-base` chọn API nào tại vị trí gọi API, từ đó thấy các failure case.
+
+- Cách đo: model sinh tiếp từ `probing_input` (greedy, temperature 0, prompt không có thông tin phiên bản). Lấy câu lệnh đầu tiên của đoạn sinh ra (tối đa 8 dòng) và gán nhãn theo cặp API của mẫu:
+  - `old`: API cũ (`alltrue`, `product`, `cumproduct`).
+  - `replacement`: API thay thế (`all`, `prod`, `cumprod`).
+  - `other`: không có lời gọi, gọi hàm khác, gọi API của cặp khác, hoặc rỗng (lý do ở `other_reason`).
+- Nhận diện tên hàm: chấp nhận tiền tố `np.`, `numpy.` hoặc alias của đáp án gốc; tên trần (`all(`) chỉ tính khi đáp án gốc cũng viết trần (vì `all` còn là built-in của Python).
+- Đánh giá trên train + dev + test của từng mốc, tách riêng nguồn O và U. Mỗi mẫu chỉ sinh một lần rồi dùng lại cho các mốc mẫu xuất hiện, nên kết quả sinh giống nhau giữa các mốc, chỉ khác tập mẫu (T7 chỉ có U). Muốn kết quả phụ thuộc phiên bản thì cần thêm gợi ý phiên bản vào prompt (chưa làm).
+- Bộ gán nhãn đã được kiểm tra bằng cách dùng đáp án gốc thay cho đoạn sinh: 6000/6000 mẫu ra đúng nhãn.
+
+### Cài môi trường (máy có GPU NVIDIA)
+Code cố định chạy trên `cuda` với bf16, nên cần GPU hỗ trợ bf16 (từ dòng Ampere trở lên); model 1.3B cần khoảng vài GB VRAM.
+
+Chạy lệnh, trong thư mục `numpy/pilot/`:
+```
+conda create -n numpy-pilot python=3.10 -y
+conda activate numpy-pilot
+pip install -r requirements.txt
+```
+- `requirements.txt` gồm `torch` và `transformers`. Nếu cần bản `torch` đúng với phiên bản CUDA của server, cài `torch` theo hướng dẫn trên pytorch.org trước, rồi mới chạy `pip install -r requirements.txt`.
+- Lần chạy đầu sẽ tự tải model `deepseek-ai/deepseek-coder-1.3b-base` từ HuggingFace.
+
+### Cách chạy
+Chạy thử 100 mẫu đầu của mỗi mốc trong 2 mốc đầu (T0, T1; chia đều 50 O + 50 U), kết quả vào `baseline_smoke/`, log vào `logs/smoke.log`:
+```
+mkdir -p logs
+nohup bash run_eval_api_choice.sh smoke > logs/smoke.log 2>&1 &
+```
+
+Chạy toàn bộ mẫu của mọi mốc có trong `stages/` (T0–T7), kết quả vào `baseline/`, log vào `logs/full.log`:
+```
+mkdir -p logs
+nohup bash run_eval_api_choice.sh > logs/full.log 2>&1 &
+```
+
+Xem log: `tail -f logs/full.log`. Gọi trực tiếp Python: `python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke`. Các tùy chọn khác: `--model`, `--batch-size` (16), `--max-new-tokens` (64), `--max-input-tokens` (2048, cắt phần đầu ngữ cảnh).
+
+### Kết quả (trong thư mục output)
+- `api_choice_summary.json`: theo từng mốc, tách O/U: số lượng và tỉ lệ `old` / `replacement` / `other`.
+- `generations.json`: mỗi mẫu một bản ghi gồm `sample_id`, `side`, `mapping_id`, `split`, `stages`, `gold_api_call`, `generated_text`, `generated_call`, `label`, `other_reason`, `probing_input`, `gold_completion`.
+
+## Trạng thái hiện tại
+- Dữ liệu pilot (`stages/`, `summary.json`) đã sinh xong và đã kiểm tra (chia một lần, không rò rỉ giữa các mốc).
+- Baseline model (`eval_api_choice.py`) chưa chạy trên GPU thật: phần gán nhãn đã kiểm tra bằng đáp án gốc, nhưng phần gọi model (`generate`) chưa được thử. Việc tiếp theo: chạy `smoke` để kiểm tra, rồi chạy `full` và xem `api_choice_summary.json` cùng các mẫu `other` trong `generations.json` để phân tích failure case.
+
+## Lưu ý và giới hạn
+- Cùng một mẫu xuất hiện ở nhiều mốc (có chủ ý, vì mẫu hợp lệ ở nhiều phiên bản). Mẫu train vẫn là train ở các mốc sau, mẫu test luôn là test.
+- Chỉ gom nhóm khi chuỗi giống hệt; code gần giống (khác biến, khoảng trắng, comment) vẫn có thể ở các tập khác nhau. Chưa gom theo `completion` hay repo nguồn (dataset không có trường này).
+- Nếu có mẫu có `probing input` không phải tiền tố của `function`, script dựng lại thành phần code đến `\n` của dòng trên lời gọi API và ghi vào `repaired_probing_input_ids` trong `summary.json` (hiện không có mẫu nào).

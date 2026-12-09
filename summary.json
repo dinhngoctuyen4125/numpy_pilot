@@ -1,0 +1,206 @@
+{
+  "seed": 42,
+  "split_policy": "one split shared by all stages; stratified by (side, mapping_id); grouped by identical function / probing input; ratio 70/10/20",
+  "target_versions": [
+    "1.0",
+    "1.0.4",
+    "1.7.0",
+    "1.15.0",
+    "1.17.0",
+    "1.20.0",
+    "1.25.0",
+    "2.0.0"
+  ],
+  "source_samples": 6000,
+  "unusable_completion_ids": [],
+  "repaired_probing_input_ids": [],
+  "samples_in_split": 6000,
+  "groups": 5892,
+  "split_by_stratum": {
+    "O1": {
+      "total": 1697,
+      "train": 1188,
+      "dev": 170,
+      "test": 339
+    },
+    "O2": {
+      "total": 85,
+      "train": 60,
+      "dev": 8,
+      "test": 17
+    },
+    "O3": {
+      "total": 1208,
+      "train": 846,
+      "dev": 121,
+      "test": 241
+    },
+    "U1": {
+      "total": 1703,
+      "train": 1192,
+      "dev": 170,
+      "test": 341
+    },
+    "U2": {
+      "total": 85,
+      "train": 60,
+      "dev": 8,
+      "test": 17
+    },
+    "U3": {
+      "total": 1222,
+      "train": 856,
+      "dev": 122,
+      "test": 244
+    }
+  },
+  "stage_file_counts": {
+    "T0": {
+      "target_version": "1.0",
+      "eligible": 5975,
+      "train": 4187,
+      "dev": 597,
+      "test": 1191,
+      "by_side": {
+        "O": {
+          "train": 2093,
+          "dev": 298,
+          "test": 597
+        },
+        "U": {
+          "train": 2094,
+          "dev": 299,
+          "test": 594
+        }
+      }
+    },
+    "T1": {
+      "target_version": "1.0.4",
+      "eligible": 5975,
+      "train": 4187,
+      "dev": 597,
+      "test": 1191,
+      "by_side": {
+        "O": {
+          "train": 2093,
+          "dev": 298,
+          "test": 597
+        },
+        "U": {
+          "train": 2094,
+          "dev": 299,
+          "test": 594
+        }
+      }
+    },
+    "T2": {
+      "target_version": "1.7.0",
+      "eligible": 5993,
+      "train": 4199,
+      "dev": 598,
+      "test": 1196,
+      "by_side": {
+        "O": {
+          "train": 2094,
+          "dev": 299,
+          "test": 597
+        },
+        "U": {
+          "train": 2105,
+          "dev": 299,
+          "test": 599
+        }
+      }
+    },
+    "T3": {
+      "target_version": "1.15.0",
+      "eligible": 5997,
+      "train": 4201,
+      "dev": 599,
+      "test": 1197,
+      "by_side": {
+        "O": {
+          "train": 2094,
+          "dev": 299,
+          "test": 597
+        },
+        "U": {
+          "train": 2107,
+          "dev": 300,
+          "test": 600
+        }
+      }
+    },
+    "T4": {
+      "target_version": "1.17.0",
+      "eligible": 5999,
+      "train": 4201,
+      "dev": 599,
+      "test": 1199,
+      "by_side": {
+        "O": {
+          "train": 2094,
+          "dev": 299,
+          "test": 597
+        },
+        "U": {
+          "train": 2107,
+          "dev": 300,
+          "test": 602
+        }
+      }
+    },
+    "T5": {
+      "target_version": "1.20.0",
+      "eligible": 6000,
+      "train": 4202,
+      "dev": 599,
+      "test": 1199,
+      "by_side": {
+        "O": {
+          "train": 2094,
+          "dev": 299,
+          "test": 597
+        },
+        "U": {
+          "train": 2108,
+          "dev": 300,
+          "test": 602
+        }
+      }
+    },
+    "T6": {
+      "target_version": "1.25.0",
+      "eligible": 6000,
+      "train": 4202,
+      "dev": 599,
+      "test": 1199,
+      "by_side": {
+        "O": {
+          "train": 2094,
+          "dev": 299,
+          "test": 597
+        },
+        "U": {
+          "train": 2108,
+          "dev": 300,
+          "test": 602
+        }
+      }
+    },
+    "T7": {
+      "target_version": "2.0.0",
+      "eligible": 3010,
+      "train": 2108,
+      "dev": 300,
+      "test": 602,
+      "by_side": {
+        "U": {
+          "train": 2108,
+          "dev": 300,
+          "test": 602
+        }
+      }
+    }
+  }
+}
