@@ -86,21 +86,21 @@ pip install -r requirements.txt
 - Lần chạy đầu sẽ tự tải model `deepseek-ai/deepseek-coder-1.3b-instruct` từ HuggingFace.
 
 ### Cách chạy
-Trên cluster Slurm, kích hoạt môi trường `numpy-pilot` và đứng trong thư mục dự án ở headnode. Dùng `sbatch` để cấp một GPU A100 thuộc partition `defq`; không dùng `nohup` trên headnode vì headnode không có GPU phù hợp.
+Trên cluster Slurm, kích hoạt môi trường `numpy-pilot` và đứng trong thư mục dự án ở headnode. `run_eval_api_choice.sh` khai báo job `numpy-api-choice` với partition `defq`, QoS `short`, thời gian 24 giờ, 1 GPU, 16 CPU và 128 GB RAM. Slurm xuất log chuẩn và log lỗi vào `logs/output_<job_id>.log` và `logs/error_<job_id>.log`. Không dùng `nohup` trên headnode vì headnode không có GPU phù hợp.
 
 Chạy smoke: 100 mẫu của T0 và T1 (mỗi mốc 50 O + 50 U), kết quả vào `baseline_smoke/`:
 ```
 mkdir -p logs
-sbatch --partition=defq --gres=gpu:a100:1 --export=ALL --output=logs/smoke-%j.log --wrap="python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke"
+sbatch run_eval_api_choice.sh smoke
 ```
 
 Chạy full: toàn bộ mẫu trong `data/stages/` (T0–T7), kết quả vào `baseline/`:
 ```
 mkdir -p logs
-sbatch --partition=defq --gres=gpu:a100:1 --export=ALL --output=logs/full-%j.log --wrap="python eval_api_choice.py --out-dir baseline"
+sbatch run_eval_api_choice.sh
 ```
 
-`%j` là mã job Slurm; xem log bằng `tail -f logs/smoke-<job_id>.log` hoặc `tail -f logs/full-<job_id>.log`. Nếu chạy trực tiếp trên máy GPU ngoài Slurm, có thể dùng `nohup python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke > logs/smoke.log 2>&1 &`.
+Xem log bằng `tail -f logs/output_<job_id>.log`; nếu có lỗi, xem `logs/error_<job_id>.log`. Nếu chạy trực tiếp trên máy GPU ngoài Slurm, có thể dùng `nohup python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke > logs/smoke.log 2>&1 &`.
 
 Các tùy chọn khác của `eval_api_choice.py`: `--model`, `--batch-size` (16), `--max-new-tokens` (64), `--max-input-tokens` (2048, giữ instruction và phần cuối ngữ cảnh).
 
