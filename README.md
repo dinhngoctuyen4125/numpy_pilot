@@ -84,7 +84,7 @@ conda create -n numpy-pilot python=3.10 -y
 conda activate numpy-pilot
 pip install -r requirements.txt
 ```
-- `requirements.txt` gồm `torch` và `transformers`. Nếu cần bản `torch` đúng với phiên bản CUDA của server, cài `torch` theo hướng dẫn trên pytorch.org trước, rồi mới chạy `pip install -r requirements.txt`.
+- `requirements.txt` gồm `torch`, `transformers` và `tqdm` (thanh tiến trình sinh mẫu). Nếu cần bản `torch` đúng với phiên bản CUDA của server, cài `torch` theo hướng dẫn trên pytorch.org trước, rồi mới chạy `pip install -r requirements.txt`.
 - Lần chạy đầu sẽ tự tải model `deepseek-ai/deepseek-coder-1.3b-instruct` từ HuggingFace.
 
 ### Cách chạy
