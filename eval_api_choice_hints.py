@@ -55,6 +55,7 @@ def main():
     ap.add_argument("--limit-per-stage", type=int, default=100)
     ap.add_argument("--out-dir", type=Path)
     ap.add_argument("--batch-size", type=int, default=16)
+    ap.add_argument("--dtype", choices=("auto", "bf16", "fp16"), default="auto")
     ap.add_argument("--max-new-tokens", type=int, default=64)
     ap.add_argument("--max-input-tokens", type=int, default=2048)
     args = ap.parse_args()
@@ -90,6 +91,7 @@ def main():
 
     summary = {
         "model": args.model,
+        "dtype": args.resolved_dtype,
         "mode": args.mode,
         "temperature": 0,
         "max_new_tokens": args.max_new_tokens,

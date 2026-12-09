@@ -75,7 +75,7 @@ Mục tiêu: xem model gốc `deepseek-ai/deepseek-coder-1.3b-instruct` chọn A
 - Bộ gán nhãn đã được kiểm tra bằng cách dùng đáp án gốc thay cho đoạn sinh: 6000/6000 mẫu ra đúng nhãn.
 
 ### Cài môi trường (máy có GPU NVIDIA)
-Code chỉ chạy trên `cuda` với bf16, nên cần driver tương thích với bản PyTorch đã cài và GPU hỗ trợ bf16 (từ dòng Ampere trở lên); model 1.3B cần khoảng vài GB VRAM.
+Code chỉ chạy trên `cuda`; mặc định dùng bf16 trên GPU Ampere trở lên và fp16 trên GPU cũ hơn như T4. Cần driver tương thích với bản PyTorch đã cài; model 1.3B cần khoảng vài GB VRAM.
 
 Chạy lệnh, trong thư mục `numpy/pilot/`:
 ```
@@ -114,7 +114,7 @@ sbatch run_eval_api_choice.sh
 
 Xem log bằng `tail -f logs/output_<job_id>.log`; nếu có lỗi, xem `logs/error_<job_id>.log`. Nếu chạy trực tiếp trên máy GPU ngoài Slurm, có thể dùng `nohup python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke > logs/smoke.log 2>&1 &`.
 
-Các tùy chọn khác của `eval_api_choice.py`: `--model`, `--batch-size` (16), `--max-new-tokens` (64), `--max-input-tokens` (2048, giữ instruction và phần cuối ngữ cảnh).
+Các tùy chọn khác của `eval_api_choice.py`: `--model`, `--dtype` (`auto`/`bf16`/`fp16`), `--batch-size` (16), `--max-new-tokens` (64), `--max-input-tokens` (2048, giữ instruction và phần cuối ngữ cảnh).
 
 ### Kết quả (trong thư mục output)
 - `api_choice_summary.json`: theo từng mốc, tách O/U: số lượng và tỉ lệ `old` / `replacement` / `other`.

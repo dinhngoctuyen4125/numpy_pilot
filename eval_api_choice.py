@@ -103,6 +103,14 @@ def label(sample, text):
     return "other", ("other_call" if calls else "no_call")
 
 
+def resolve_dtype(requested, compute_major):
+    native_bf16 = compute_major >= 8
+    dtype_name = ("bf16" if native_bf16 else "fp16") if requested == "auto" else requested
+    if dtype_name == "bf16" and not native_bf16:
+        raise SystemExit("This GPU does not support native bf16; use --dtype fp16.")
+    return dtype_name
+
+
 def generate(samples, args):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -112,12 +120,14 @@ def generate(samples, args):
             f"CUDA is unavailable (torch {torch.__version__}, built for CUDA {torch.version.cuda}). "
             "Run this job on a GPU compute node with a compatible NVIDIA driver."
         )
-    if not torch.cuda.is_bf16_supported():
-        raise SystemExit("This GPU does not support bf16; use a compatible GPU.")
+    dtype_name = resolve_dtype(args.dtype, torch.cuda.get_device_capability()[0])
+    dtype = torch.bfloat16 if dtype_name == "bf16" else torch.float16
+    args.resolved_dtype = dtype_name
+    print(f"GPU: {torch.cuda.get_device_name(0)}; dtype: {dtype_name}", flush=True)
     tok = AutoTokenizer.from_pretrained(args.model, padding_side="left", truncation_side="left")
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    model = AutoModelForCausalLM.from_pretrained(args.model, torch_dtype=torch.bfloat16).to("cuda").eval()
+    model = AutoModelForCausalLM.from_pretrained(args.model, torch_dtype=dtype).to("cuda").eval()
 
     ids, out = list(samples), {}
     for b in range(0, len(ids), args.batch_size):
@@ -154,6 +164,7 @@ def main():
     ap.add_argument("--stages", nargs="+", help="only these stages, e.g. T0 T1 (default: all)")
     ap.add_argument("--limit-per-stage", type=int, help="first N samples of each stage (half O, half U)")
     ap.add_argument("--batch-size", type=int, default=16)
+    ap.add_argument("--dtype", choices=("auto", "bf16", "fp16"), default="auto")
     ap.add_argument("--max-new-tokens", type=int, default=64)
     ap.add_argument("--max-input-tokens", type=int, default=2048)
     args = ap.parse_args()
@@ -174,7 +185,8 @@ def main():
         "gold_completion": s["completion"],
     } for i, s in samples.items()]
 
-    summary = {"model": args.model, "temperature": 0, "max_new_tokens": args.max_new_tokens,
+    summary = {"model": args.model, "dtype": args.resolved_dtype,
+               "temperature": 0, "max_new_tokens": args.max_new_tokens,
                "limit_per_stage": args.limit_per_stage, "stages": {}}
     for stage, ids in ids_of.items():
         block = {"target_version": targets[stage]}
