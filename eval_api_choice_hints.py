@@ -13,12 +13,12 @@ def api_name(api_call):
 
 
 def build_hint_prompt(sample, mode, target_version):
-    prefix = "Complete and output the next line for the following Python function:\n"
+    hints = []
     if mode in ("version", "both"):
-        prefix += f"Target NumPy version: {target_version}\n"
+        hints.append(f"Target NumPy version: {target_version}")
     if mode in ("api", "both"):
-        prefix += f"API hint: {api_name(sample['api_call'])}\n"
-    prefix += "```python\n"
+        hints.append(f"API hint: {api_name(sample['api_call'])}")
+    prefix = base.prompt_prefix(*hints)
     return prefix, prefix + sample["probing_input"]
 
 

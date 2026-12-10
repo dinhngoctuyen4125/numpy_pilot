@@ -175,7 +175,7 @@ def main():
     ap.add_argument("--input", type=Path, required=True,
                     help="generations.json or a directory containing it")
     ap.add_argument("--stages-dir", type=Path, default=base.HERE / "data" / "stages")
-    ap.add_argument("--migration", type=Path, default=base.HERE / "data" / "migration_evolution.json")
+    ap.add_argument("--migration", type=Path, default=base.MIGRATION)
     ap.add_argument("--scope", choices=("first", "all"), default="first")
     args = ap.parse_args()
     input_path = args.input / "generations.json" if args.input.is_dir() else args.input

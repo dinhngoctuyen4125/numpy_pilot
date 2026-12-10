@@ -16,17 +16,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SPLITS = ("train", "dev", "test")
+MIGRATION = HERE / "data" / "migration_evolution.json"
 # `a.b.name(` that is not a method call on something else (no name char or '.' right before it)
 CALL_RE = re.compile(r"(?<![\w.])((?:\w+\.)*)(\w+)[\s\\]*\(")
 
 
-def build_prompt(code_context):
-    prompt_text = (
-        f"Complete and output the next line for the following Python function:\n"
-        f"```python\n"
-        f"{code_context}"
-    )
-    return prompt_text
+def prompt_prefix(*hint_lines):
+    """Instruction, optional hint lines, then an opening Python code fence."""
+    return ("Complete and output the next line for the following Python function:\n"
+            + "".join(f"{line}\n" for line in hint_lines)
+            + "```python\n")
 
 
 def load_samples(stages_dir, stage_names, limit_per_stage):
@@ -99,19 +98,20 @@ def generate(samples, args):
     model = AutoModelForCausalLM.from_pretrained(args.model, torch_dtype=dtype).to("cuda").eval()
 
     ids, out = list(samples), {}
-    default_prefix = build_prompt("")
+    prefix_lengths = {}  # few distinct prefixes: tokenize each once
     with tqdm(total=len(ids), desc="Generating prompts", unit="prompt", mininterval=1) as progress:
         for b in range(0, len(ids), args.batch_size):
             batch = ids[b:b + args.batch_size]
             prompt_ids = []
             for i in batch:
                 sample = samples[i]
-                prefix = sample.get("prompt_prefix", default_prefix)
-                prompt = sample["prompt"] if "prompt" in sample else build_prompt(sample["probing_input"])
-                prefix_tokens = len(tok(prefix, add_special_tokens=True)["input_ids"])
-                if prefix_tokens >= args.max_input_tokens:
-                    raise SystemExit("--max-input-tokens must exceed the prompt prefix length")
-                ids_for_prompt = tok(prompt, add_special_tokens=True)["input_ids"]
+                prefix = sample["prompt_prefix"]
+                if prefix not in prefix_lengths:
+                    prefix_lengths[prefix] = len(tok(prefix, add_special_tokens=True)["input_ids"])
+                    if prefix_lengths[prefix] >= args.max_input_tokens:
+                        raise SystemExit("--max-input-tokens must exceed the prompt prefix length")
+                prefix_tokens = prefix_lengths[prefix]
+                ids_for_prompt = tok(sample["prompt"], add_special_tokens=True)["input_ids"]
                 if len(ids_for_prompt) > args.max_input_tokens:
                     ids_for_prompt = (ids_for_prompt[:prefix_tokens]
                                       + ids_for_prompt[-(args.max_input_tokens - prefix_tokens):])
@@ -132,7 +132,7 @@ def write_results(records, out_dir, stages_dir):
     (out_dir / "generations.json").write_text(
         json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
     from score_api_usage import write_scores
-    write_scores(records, out_dir, stages_dir, HERE / "data" / "migration_evolution.json")
+    write_scores(records, out_dir, stages_dir, MIGRATION)
 
 
 def main():
@@ -151,6 +151,9 @@ def main():
     samples, ids_of, _ = load_samples(args.stages_dir, args.stages, args.limit_per_stage)
     if not samples:
         raise SystemExit(f"no samples found in {args.stages_dir}")
+    prefix = prompt_prefix()
+    for s in samples.values():
+        s["prompt_prefix"], s["prompt"] = prefix, prefix + s["probing_input"]
     generated = generate(samples, args)
 
     records = [{
@@ -158,7 +161,7 @@ def main():
         "stages": [t for t, ids in ids_of.items() if i in ids],
         "gold_api_call": s["api_call"], "generated_text": generated[i],
         "generated_call": first_statement(generated[i]),
-        "probing_input": s["probing_input"], "prompt": build_prompt(s["probing_input"]),
+        "probing_input": s["probing_input"], "prompt": s["prompt"],
     } for i, s in samples.items()]
 
     write_results(records, args.out_dir, args.stages_dir)
