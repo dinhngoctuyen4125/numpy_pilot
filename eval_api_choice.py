@@ -4,11 +4,14 @@ Each unique sample is generated once and reused across stages. Scores count corr
 API calls and signature matches separately for the O and U sides of each stage.
 
 Outputs (in --out-dir): generations.json and api_metrics_summary.json.
+Finished generations are appended to generations.partial.jsonl after every batch, so an
+interrupted run resumes where it stopped when rerun with the same --out-dir.
 
     python eval_api_choice.py --model deepseek-ai/deepseek-coder-1.3b-instruct
     python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke
 """
 import argparse
+import hashlib
 import json
 import re
 from collections import Counter
@@ -17,6 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SPLITS = ("train", "dev", "test")
 MIGRATION = HERE / "data" / "migration_evolution.json"
+CHECKPOINT = "generations.partial.jsonl"
 # `a.b.name(` that is not a method call on something else (no name char or '.' right before it)
 CALL_RE = re.compile(r"(?<![\w.])((?:\w+\.)*)(\w+)[\s\\]*\(")
 
@@ -79,7 +83,52 @@ def resolve_dtype(requested, compute_major):
     return dtype_name
 
 
-def generate(samples, args):
+def generation_key(prompt, args):
+    """Identifies one generation: a checkpointed text is reused only if all of these match."""
+    text = f"{args.model}\n{args.max_new_tokens}\n{args.max_input_tokens}\n{prompt}"
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+def load_checkpoint(path, samples, args):
+    """{id: generated text} saved by an earlier, interrupted run with the same prompts/settings."""
+    done = {}
+    if not path.exists():
+        return done
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:  # last line cut off when the run was killed
+                continue
+            sample = samples.get(rec["id"])
+            if sample is not None and rec["key"] == generation_key(sample["prompt"], args):
+                done[rec["id"]] = rec["text"]
+    return done
+
+
+def generate_batch(model, tok, prompt_ids, args):
+    """Greedy completions for one batch, or None if it does not fit in GPU memory."""
+    import torch
+
+    enc = tok.pad([{"input_ids": p, "attention_mask": [1] * len(p)} for p in prompt_ids],
+                  padding=True, return_tensors="pt").to("cuda")
+    try:
+        with torch.no_grad():  # do_sample=False is greedy decoding, i.e. temperature 0
+            gen = model.generate(**enc, max_new_tokens=args.max_new_tokens, do_sample=False,
+                                 pad_token_id=tok.pad_token_id)
+    except torch.cuda.OutOfMemoryError:
+        return None  # returning frees this frame's tensors before the caller empties the cache
+    return tok.batch_decode(gen[:, enc["input_ids"].shape[1]:], skip_special_tokens=True)
+
+
+def generate(samples, args, checkpoint):
+    out = load_checkpoint(checkpoint, samples, args)
+    todo = [i for i in samples if i not in out]
+    print(f"{len(out)}/{len(samples)} prompts restored from {checkpoint}; {len(todo)} to generate",
+          flush=True)
+    if not todo:
+        return out
+
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
     from tqdm import tqdm
@@ -97,32 +146,51 @@ def generate(samples, args):
         tok.pad_token = tok.eos_token
     model = AutoModelForCausalLM.from_pretrained(args.model, torch_dtype=dtype).to("cuda").eval()
 
-    ids, out = list(samples), {}
     prefix_lengths = {}  # few distinct prefixes: tokenize each once
-    with tqdm(total=len(ids), desc="Generating prompts", unit="prompt", mininterval=1) as progress:
-        for b in range(0, len(ids), args.batch_size):
-            batch = ids[b:b + args.batch_size]
-            prompt_ids = []
-            for i in batch:
-                sample = samples[i]
-                prefix = sample["prompt_prefix"]
-                if prefix not in prefix_lengths:
-                    prefix_lengths[prefix] = len(tok(prefix, add_special_tokens=True)["input_ids"])
-                    if prefix_lengths[prefix] >= args.max_input_tokens:
-                        raise SystemExit("--max-input-tokens must exceed the prompt prefix length")
-                prefix_tokens = prefix_lengths[prefix]
-                ids_for_prompt = tok(sample["prompt"], add_special_tokens=True)["input_ids"]
-                if len(ids_for_prompt) > args.max_input_tokens:
-                    ids_for_prompt = (ids_for_prompt[:prefix_tokens]
-                                      + ids_for_prompt[-(args.max_input_tokens - prefix_tokens):])
-                prompt_ids.append(ids_for_prompt)
-            enc = tok.pad([{"input_ids": p, "attention_mask": [1] * len(p)} for p in prompt_ids],
-                          padding=True, return_tensors="pt").to("cuda")
-            with torch.no_grad():  # do_sample=False is greedy decoding, i.e. temperature 0
-                gen = model.generate(**enc, max_new_tokens=args.max_new_tokens, do_sample=False,
-                                     pad_token_id=tok.pad_token_id)
-            texts = tok.batch_decode(gen[:, enc["input_ids"].shape[1]:], skip_special_tokens=True)
-            out.update(zip(batch, texts))
+    encoded = {}
+    for i in todo:
+        sample = samples[i]
+        prefix = sample["prompt_prefix"]
+        if prefix not in prefix_lengths:
+            prefix_lengths[prefix] = len(tok(prefix, add_special_tokens=True)["input_ids"])
+            if prefix_lengths[prefix] >= args.max_input_tokens:
+                raise SystemExit("--max-input-tokens must exceed the prompt prefix length")
+        prefix_tokens = prefix_lengths[prefix]
+        ids_for_prompt = tok(sample["prompt"], add_special_tokens=True)["input_ids"]
+        if len(ids_for_prompt) > args.max_input_tokens:
+            ids_for_prompt = (ids_for_prompt[:prefix_tokens]
+                              + ids_for_prompt[-(args.max_input_tokens - prefix_tokens):])
+        encoded[i] = ids_for_prompt
+    todo.sort(key=lambda i: len(encoded[i]))  # similar lengths per batch -> little padding
+
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    needs_newline = checkpoint.exists() and checkpoint.stat().st_size > 0
+    if needs_newline:
+        with open(checkpoint, "rb") as f:
+            f.seek(-1, 2)
+            needs_newline = f.read(1) != b"\n"
+    with open(checkpoint, "a", encoding="utf-8") as ckpt, \
+            tqdm(total=len(samples), initial=len(out), desc="Generating prompts",
+                 unit="prompt", mininterval=1) as progress:
+        if needs_newline:  # terminate a line cut off by a kill so the next record parses
+            ckpt.write("\n")
+        batch_size, pos = args.batch_size, 0
+        while pos < len(todo):
+            batch = todo[pos:pos + batch_size]
+            texts = generate_batch(model, tok, [encoded[i] for i in batch], args)
+            if texts is None:  # out of GPU memory: prompts only get longer, so stay smaller
+                if batch_size == 1:
+                    raise SystemExit("Out of GPU memory at batch size 1; lower --max-input-tokens.")
+                batch_size //= 2
+                torch.cuda.empty_cache()
+                print(f"\nOut of GPU memory; batch size -> {batch_size}", flush=True)
+                continue
+            pos += len(batch)
+            for i, text in zip(batch, texts):
+                out[i] = text
+                ckpt.write(json.dumps({"id": i, "key": generation_key(samples[i]["prompt"], args),
+                                       "text": text}, ensure_ascii=False) + "\n")
+            ckpt.flush()
             progress.update(len(batch))
     return out
 
@@ -154,7 +222,7 @@ def main():
     prefix = prompt_prefix()
     for s in samples.values():
         s["prompt_prefix"], s["prompt"] = prefix, prefix + s["probing_input"]
-    generated = generate(samples, args)
+    generated = generate(samples, args, args.out_dir / CHECKPOINT)
 
     records = [{
         "sample_id": i, "side": s["side"], "mapping_id": s["mapping_id"], "split": s["split"],

@@ -64,7 +64,7 @@ def main():
     if not samples:
         raise SystemExit(f"no samples found in {args.stages_dir}")
     tasks, task_ids_of = build_tasks(samples, ids_of, targets, args.mode)
-    generated = base.generate(tasks, args)
+    generated = base.generate(tasks, args, args.out_dir / base.CHECKPOINT)
 
     records = [{
         "task_id": task_id,

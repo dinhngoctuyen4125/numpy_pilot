@@ -90,7 +90,7 @@ sbatch run_eval_api_choice.sh                 # full T0–T7                    
 ```
 python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke
 ```
-- Các tùy chọn khác của `eval_api_choice.py`: `--model`, `--dtype auto|bf16|fp16`, `--batch-size 16`, `--max-new-tokens 64`, `--max-input-tokens 2048`.
+- Các tùy chọn khác của `eval_api_choice.py`: `--model`, `--dtype auto|bf16|fp16`, `--batch-size 16`, `--max-new-tokens 64`, `--max-input-tokens 2048`. Nếu hết bộ nhớ GPU, batch size tự giảm một nửa rồi chạy tiếp.
 - Chấm lại kết quả đã sinh, không cần GPU:
 ```
 python score_api_usage.py --input baseline_smoke   # hoặc hint_smoke/version, hint_smoke/api, hint_smoke/both
@@ -99,6 +99,7 @@ python score_api_usage.py --input baseline_smoke   # hoặc hint_smoke/version, 
 ## Kết quả (trong thư mục output)
 - `generations.json`: một bản ghi cho mỗi mẫu, gồm `sample_id`, `side`, `split`, `stages`, `gold_api_call`, `generated_text`, `generated_call` và `prompt`.
 - `api_metrics_summary.json`: với mỗi mốc và mỗi phía O/U, lưu `n`, `correct_api`, `signature_match`. Luôn có `signature_match ≤ correct_api`.
+- `generations.partial.jsonl`: checkpoint, ghi thêm sau mỗi batch. Nếu run bị ngắt, chạy lại đúng lệnh cũ với cùng `--out-dir` thì sẽ bỏ qua các prompt đã sinh và chạy tiếp. Một prompt chỉ được dùng lại khi model, `--max-new-tokens` và `--max-input-tokens` đều giống lần trước.
 
 ## Lưu ý
 - Một mẫu xuất hiện ở nhiều mốc là có chủ ý.
