@@ -98,7 +98,7 @@ nohup bash run_eval_api_choice.sh full signature  > logs/full_signature.log  2>&
 ```
 
 ## Kết quả (trong thư mục output)
-- `generations.json`: một bản ghi cho mỗi mẫu, gồm `sample_id`, `side`, `split`, `stages`, `gold_api_call`, `generated_text`, `generated_call` và `prompt`.
+- `generations.json`: một bản ghi cho mỗi mẫu, gồm `sample_id`, `side`, `split`, `stages`, `api_call`, `generated_line` (câu lệnh đầu tiên model sinh ra, đã cắt ở code fence đóng) và `prompt`.
 - `api_metrics_summary.json`: với mỗi mốc và mỗi phía O/U, lưu `n`, `correct_api`, `signature_match`. Luôn có `signature_match ≤ correct_api`.
 - `generations.partial.jsonl`: checkpoint, ghi thêm sau mỗi batch. Nếu run bị ngắt, chạy lại đúng lệnh cũ với cùng `--out-dir` thì sẽ bỏ qua các prompt đã sinh và chạy tiếp. Một prompt chỉ được dùng lại khi model, `--max-new-tokens` và `--max-input-tokens` đều giống lần trước.
 

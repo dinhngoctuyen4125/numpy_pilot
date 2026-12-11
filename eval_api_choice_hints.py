@@ -103,9 +103,8 @@ def main():
         "hint": sample["hint"],
         "prompt": sample["prompt"],
         "probing_input": sample["probing_input"],
-        "gold_api_call": sample["api_call"],
-        "generated_text": generated[task_id],
-        "generated_call": base.first_statement(generated[task_id]),
+        "api_call": sample["api_call"],
+        "generated_line": base.generated_line(generated[task_id]),
     } for task_id, sample in tasks.items()]
 
     base.write_results(records, args.out_dir, args.stages_dir)

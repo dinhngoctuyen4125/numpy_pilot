@@ -76,6 +76,15 @@ def first_statement(text):
     return "\n".join(out)
 
 
+def generated_line(text):
+    """The statement the model wrote for the next line. The prompt already opens a ```python
+    fence, so the completion is code up to the first (closing) fence; only a completion that
+    reopens a fence first is taken from inside that new block."""
+    reopened = re.match(r"\s*```(?:python|py)?[ \t]*\r?\n(.*?)(?:```|\Z)", text,
+                        re.DOTALL | re.IGNORECASE)
+    return first_statement(reopened.group(1) if reopened else text.split("```", 1)[0])
+
+
 def resolve_dtype(requested, compute_major):
     native_bf16 = compute_major >= 8
     dtype_name = ("bf16" if native_bf16 else "fp16") if requested == "auto" else requested
@@ -228,8 +237,8 @@ def main():
     records = [{
         "sample_id": i, "side": s["side"], "mapping_id": s["mapping_id"], "split": s["split"],
         "stages": [t for t, ids in ids_of.items() if i in ids],
-        "gold_api_call": s["api_call"], "generated_text": generated[i],
-        "generated_call": first_statement(generated[i]),
+        "api_call": s["api_call"],
+        "generated_line": generated_line(generated[i]),
         "probing_input": s["probing_input"], "prompt": s["prompt"],
     } for i, s in samples.items()]
 

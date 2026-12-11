@@ -3,21 +3,11 @@ import argparse
 import ast
 import inspect
 import json
-import re
 import sys
 import textwrap
 from pathlib import Path
 
 import eval_api_choice as base
-
-
-def code_only(generated_text):
-    """Code of a completion. The prompt already opens a ```python fence, so the completion is
-    code up to the first (closing) fence; only a completion that reopens a fence first is
-    taken from inside that new block."""
-    reopened = re.match(r"\s*```(?:python|py)?[ \t]*\r?\n(.*?)(?:```|\Z)",
-                        generated_text, re.DOTALL | re.IGNORECASE)
-    return reopened.group(1) if reopened else generated_text.split("```", 1)[0]
 
 
 def dotted_name(node):
@@ -42,9 +32,7 @@ def module_spellings(canonical):
     return [f"{module}{dot}{rest}" for module in MODULE_SPELLINGS.get(root, (root,))]
 
 
-def generated_api(generated_text, aliases, scope):
-    code = code_only(generated_text)
-    selected = base.first_statement(code) if scope == "first" else code
+def generated_api(selected, aliases):
     try:
         tree = ast.parse(textwrap.dedent(selected))
     except SyntaxError:
@@ -152,7 +140,7 @@ def load_stage_rows(stages_dir, stage_names):
     return rows
 
 
-def score_records(records, stages_dir, migration_path, scope="first"):
+def score_records(records, stages_dir, migration_path):
     evolution = json.loads(migration_path.read_text(encoding="utf-8"))
     mappings = {mapping["mapping_id"]: mapping for mapping in evolution}
     stage_names = sorted({stage for record in records for stage in record["stages"]},
@@ -176,7 +164,7 @@ def score_records(records, stages_dir, migration_path, scope="first"):
             gold_name = row["api_call"].partition("(")[0].strip()
             if gold_name not in aliases and len(expected_apis) == 1:
                 aliases[gold_name] = expected_apis[0]
-            actual_api, call = generated_api(record["generated_text"], aliases, scope)
+            actual_api, call = generated_api(record["generated_line"], aliases)
             counts = summary["stages"][stage].setdefault(
                 row["side"], {"n": 0, "correct_api": 0, "signature_match": 0})
             counts["n"] += 1
@@ -190,8 +178,8 @@ def score_records(records, stages_dir, migration_path, scope="first"):
     return summary
 
 
-def write_scores(records, out_dir, stages_dir, migration_path, scope="first"):
-    summary = score_records(records, stages_dir, migration_path, scope)
+def write_scores(records, out_dir, stages_dir, migration_path):
+    summary = score_records(records, stages_dir, migration_path)
     (out_dir / "api_metrics_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     for old_name in ("api_choice_summary.json", "api_metrics_records.json"):
         (out_dir / old_name).unlink(missing_ok=True)
@@ -212,12 +200,11 @@ def main():
                     help="generations.json or a directory containing it")
     ap.add_argument("--stages-dir", type=Path, default=base.HERE / "data" / "stages")
     ap.add_argument("--migration", type=Path, default=base.MIGRATION)
-    ap.add_argument("--scope", choices=("first", "all"), default="first")
     args = ap.parse_args()
     input_path = args.input / "generations.json" if args.input.is_dir() else args.input
     records = json.loads(input_path.read_text(encoding="utf-8"))
     out_dir = input_path.parent
-    write_scores(records, out_dir, args.stages_dir, args.migration, args.scope)
+    write_scores(records, out_dir, args.stages_dir, args.migration)
 
 
 if __name__ == "__main__":
