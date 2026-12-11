@@ -29,6 +29,19 @@ def dotted_name(node):
     return None
 
 
+# Spellings of a library's root module that the prompt gives no way to tell apart (it has no
+# import line). One entry per library; an API of a library not listed here is matched by its
+# canonical name and the file's own alias_dict only.
+MODULE_SPELLINGS = {"numpy": ("np", "numpy")}
+
+
+def module_spellings(canonical):
+    """`numpy.random.rand` -> `np.random.rand`, `numpy.random.rand`. Bare names such as `all`
+    are never added (only via alias_dict), so Python's builtin `all(...)` is not numpy.all."""
+    root, dot, rest = canonical.partition(".")
+    return [f"{module}{dot}{rest}" for module in MODULE_SPELLINGS.get(root, (root,))]
+
+
 def generated_api(generated_text, aliases, scope):
     code = code_only(generated_text)
     selected = base.first_statement(code) if scope == "first" else code
@@ -157,6 +170,9 @@ def score_records(records, stages_dir, migration_path, scope="first"):
             for deprecated_api in deprecated_apis:
                 aliases[deprecated_api] = deprecated_api
             aliases[replacement_api] = replacement_api
+            for canonical in (*deprecated_apis, replacement_api):
+                for spelling in module_spellings(canonical):
+                    aliases.setdefault(spelling, canonical)
             gold_name = row["api_call"].partition("(")[0].strip()
             if gold_name not in aliases and len(expected_apis) == 1:
                 aliases[gold_name] = expected_apis[0]

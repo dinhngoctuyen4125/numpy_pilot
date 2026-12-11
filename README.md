@@ -61,7 +61,7 @@
   - Baseline không hint: mỗi mẫu chỉ sinh một lần rồi dùng lại cho mọi mốc.
   - Các mốc có prompt giống hệt nhau cho cùng một mẫu thì dùng chung một lần sinh: hint API sinh một lần cho mỗi mẫu, hint chữ ký sinh một lần cho mỗi chữ ký khác nhau của mẫu qua các mốc, hint version sinh riêng cho từng mốc.
 - **Hai chỉ số:**
-  - `correct_api`: lấy lời gọi đầu tiên thuộc cặp API trong câu lệnh đầu tiên được sinh, nhận diện tên qua `alias_dict`. Tập O đạt khi lời gọi đó là API cũ, tập U đạt khi là API mới.
+  - `correct_api`: lấy lời gọi đầu tiên thuộc cặp API trong câu lệnh đầu tiên được sinh, nhận diện tên qua `alias_dict`, và luôn chấp nhận cả `np.<tên>` lẫn `numpy.<tên>` (prompt không có dòng `import` nên model không biết file dùng cách viết nào). Tên trần như `all(...)` chỉ được nhận khi có trong `alias_dict`. Tập O đạt khi lời gọi đó là API cũ, tập U đạt khi là API mới.
   - `signature_match`: chỉ xét các mẫu đã đúng API. Đạt khi lời gọi bind được (theo luật gọi hàm của Python, dùng `inspect.Signature.bind`) vào ít nhất một signature của API đó tại `milestone` của mẫu.
     - Với `*xs` hoặc `**d` trong lời gọi, chỉ cần tồn tại một cách khai triển hợp lệ.
     - Không chạy code, không kiểm tra kiểu dữ liệu.
