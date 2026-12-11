@@ -4,6 +4,7 @@ import ast
 import inspect
 import json
 import re
+import sys
 import textwrap
 from pathlib import Path
 
@@ -163,6 +164,7 @@ def write_scores(records, out_dir, stages_dir, migration_path, scope="first"):
     (out_dir / "api_metrics_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     for old_name in ("api_choice_summary.json", "api_metrics_records.json"):
         (out_dir / old_name).unlink(missing_ok=True)
+    sys.stdout.reconfigure(encoding="utf-8")  # Vietnamese output on a Windows (cp1252) console
     for stage, block in summary["stages"].items():
         print(f"{stage}:")
         for side in ("O", "U"):
