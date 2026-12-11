@@ -12,13 +12,13 @@
 
 ## Cấu trúc
 - `data/migration_evolution.json`: các mốc của từng cặp API, gồm trạng thái, signature và thay đổi tại mỗi mốc.
-- `data/stages/T0.json … T7.json`: mỗi file có `stage`, `target_version`, `train`, `dev`, `test`.
+- `data/stages/T0.json … T7.json`: mỗi file có `stage`, `target_version`, `train`, `valid`, `test`.
 - `summary.json`: seed, chính sách chia và số lượng mẫu theo nhóm, theo mốc.
 - `build_numpy_pilot.py`: sinh lại `data/stages/` và `summary.json`. Cần `../O_all.json` và `../U_all.json` ở thư mục cha.
 - `eval_api_choice.py`: chạy baseline với model chưa fine-tune.
-- `eval_api_choice_hints.py`: chạy smoke có hint version, hint tên API, hoặc cả hai.
+- `eval_api_choice_hints.py`: chạy smoke có hint trong câu hướng dẫn: version, tên API, hoặc chữ ký API.
 - `score_api_usage.py`: chấm lại từ `generations.json`, không cần chạy model.
-- `run_eval_api_choice.sh`: script Slurm để chạy eval.
+- `run_eval_api_choice.sh`: script chạy eval (chạy được trực tiếp bằng `bash`; các dòng `#SBATCH` ở đầu file chỉ có tác dụng khi nộp bằng Slurm).
 
 ## Mốc và dữ liệu
 - Phiên bản đích của từng mốc: T0 = 1.0, T1 = 1.0.4, T2 = 1.7.0, T3 = 1.15.0, T4 = 1.17.0, T5 = 1.20.0, T6 = 1.25.0, T7 = 2.0.0.
@@ -34,13 +34,13 @@
   - `deprecated_api`, `replacement_api`, `alias_dict`
   - `change_evidence`: true nếu lời gọi truyền bằng keyword một tham số vừa được thêm ở đúng mốc đó.
 
-## Chia train/dev/test
+## Chia train/valid/test
 - Chia **một lần** cho mọi mốc. Mẫu nào đã là train thì là train ở mọi mốc nó xuất hiện, nên không rò rỉ giữa các mốc.
 - Tỉ lệ 70/10/20, phân tầng theo (`side`, `mapping_id`), tức 6 nhóm O1–O3 và U1–U3.
 - Các mẫu trùng `function` hoặc `probing_input` (kể cả trùng gián tiếp) được gom thành một nhóm và luôn vào cùng một tập. Có 5892 nhóm trên 6000 mẫu.
 - Thuật toán tham lam, kết quả xác định với seed 42.
 
-| Mốc | Tổng | Train | Dev | Test |
+| Mốc | Tổng | Train | Valid | Test |
 |---|---|---|---|---|
 | T0, T1 | 5975 | 4187 | 597 | 1191 |
 | T2 | 5993 | 4199 | 598 | 1196 |
@@ -53,9 +53,13 @@
 - **Model:** `deepseek-ai/deepseek-coder-1.3b-instruct`, sinh greedy, tối đa 64 token mới.
 - **Prompt:** dòng `Complete and output the next line for the following Python function:`, rồi dòng mở code fence Python, rồi đến `probing_input`.
   - Nếu prompt vượt 2048 token, giữ phần instruction và cắt bớt phần đầu của code.
-- **Phạm vi:** đánh giá trên train + dev + test của từng mốc, tách riêng O và U.
+  - Các thực nghiệm có hint thêm một mệnh đề vào cuối câu instruction, trước dấu `:`:
+    - `version`: `..., using NumPy version 1.0:`
+    - `api`: `..., using the API np.product:` (tên API viết đúng như trong code gốc, `np.` hoặc `numpy.`)
+    - `signature`: `..., using an API with one of these signatures: [np.product(x, axis=None, dtype=None, out=None)]:` (danh sách chữ ký của API đó tại mốc, vì một API có thể có nhiều cách gọi hợp lệ; tên hàm viết như trong code gốc)
+- **Phạm vi:** đánh giá trên train + valid + test của từng mốc, tách riêng O và U.
   - Baseline không hint: mỗi mẫu chỉ sinh một lần rồi dùng lại cho mọi mốc.
-  - Hint có version: sinh riêng cho từng mốc.
+  - Các mốc có prompt giống hệt nhau cho cùng một mẫu thì dùng chung một lần sinh: hint API sinh một lần cho mỗi mẫu, hint chữ ký sinh một lần cho mỗi chữ ký khác nhau của mẫu qua các mốc, hint version sinh riêng cho từng mốc.
 - **Hai chỉ số:**
   - `correct_api`: lấy lời gọi đầu tiên thuộc cặp API trong câu lệnh đầu tiên được sinh, nhận diện tên qua `alias_dict`. Tập O đạt khi lời gọi đó là API cũ, tập U đạt khi là API mới.
   - `signature_match`: chỉ xét các mẫu đã đúng API. Đạt khi lời gọi bind được (theo luật gọi hàm của Python, dùng `inspect.Signature.bind`) vào ít nhất một signature của API đó tại `milestone` của mẫu.
@@ -73,27 +77,24 @@ pip install -r requirements.txt
 - Nếu cần bản `torch` khớp với CUDA của server, cài theo hướng dẫn trên pytorch.org trước, rồi mới chạy lệnh `pip` ở trên.
 
 ## Lệnh chạy
-- Sinh lại dữ liệu (cần `../O_all.json` và `../U_all.json`):
+- Sinh dữ liệu pilot (cần `../O_all.json` và `../U_all.json`):
 ```
-python build_numpy_pilot.py [--out <thư mục>]
+python build_numpy_pilot.py
 ```
-- Chạy trên Slurm. Log ghi vào `logs/output_<job_id>.log` và `logs/error_<job_id>.log`.
+- Chạy smoke (T0/T1, mỗi mốc 50 O + 50 U), 4 thực nghiệm trên server:
 ```
 mkdir -p logs
-sbatch run_eval_api_choice.sh smoke           # T0/T1, mỗi mốc 50 O + 50 U -> baseline_smoke/
-sbatch run_eval_api_choice.sh smoke version   # thêm "Target NumPy version: ..." -> hint_smoke/version/
-sbatch run_eval_api_choice.sh smoke api       # thêm "API hint: np.product"     -> hint_smoke/api/
-sbatch run_eval_api_choice.sh smoke both      # thêm cả hai dòng hint         -> hint_smoke/both/
-sbatch run_eval_api_choice.sh                 # full T0–T7                     -> baseline/
+nohup bash run_eval_api_choice.sh smoke           > logs/smoke_baseline.log  2>&1 &
+nohup bash run_eval_api_choice.sh smoke version   > logs/smoke_version.log   2>&1 &
+nohup bash run_eval_api_choice.sh smoke api       > logs/smoke_api.log       2>&1 &
+nohup bash run_eval_api_choice.sh smoke signature > logs/smoke_signature.log 2>&1 &
 ```
-- Chạy trực tiếp trên máy có GPU:
+- Chạy full (T0–T7), 4 thực nghiệm trên server:
 ```
-python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke
-```
-- Các tùy chọn khác của `eval_api_choice.py`: `--model`, `--dtype auto|bf16|fp16`, `--batch-size 16`, `--max-new-tokens 64`, `--max-input-tokens 2048`. Nếu hết bộ nhớ GPU, batch size tự giảm một nửa rồi chạy tiếp.
-- Chấm lại kết quả đã sinh, không cần GPU:
-```
-python score_api_usage.py --input baseline_smoke   # hoặc hint_smoke/version, hint_smoke/api, hint_smoke/both
+nohup bash run_eval_api_choice.sh full            > logs/full_baseline.log   2>&1 &
+nohup bash run_eval_api_choice.sh full version    > logs/full_version.log    2>&1 &
+nohup bash run_eval_api_choice.sh full api        > logs/full_api.log        2>&1 &
+nohup bash run_eval_api_choice.sh full signature  > logs/full_signature.log  2>&1 &
 ```
 
 ## Kết quả (trong thư mục output)

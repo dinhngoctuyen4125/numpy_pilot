@@ -20,7 +20,7 @@ Design
   contain it), e.g. at the last stage only U samples remain. No negatives are produced.
 * Split         : computed ONCE over every sample that is eligible in at least one
                   stage, then reused by all stages, so a sample never moves between
-                  train/dev/test across stages.
+                  train/valid/test across stages.
     - stratified by (side, mapping_id): each stratum gets ~70/10/20;
     - grouped: samples sharing the same `function` or the same `probing input`
       (transitively) always land in the same split;
@@ -38,18 +38,27 @@ from functools import lru_cache
 from pathlib import Path
 
 SEED = 42
-RATIOS = {"train": 0.7, "dev": 0.1, "test": 0.2}
+RATIOS = {"train": 0.7, "valid": 0.1, "test": 0.2}
+
+
+def call_name(api_call):
+    """Function name written before the first '(' of an api_call, e.g. `np.product`."""
+    return api_call.partition("(")[0].strip().rstrip("\\").strip()
+
+
+def canonical_api(api_call, alias_dict, deprecated_apis):
+    """Canonical deprecated API (e.g. `numpy.product`) that the api_call belongs to."""
+    name = call_name(api_call)
+    canonical = alias_dict.get(name, name)
+    if canonical in deprecated_apis:
+        return canonical
+    if len(deprecated_apis) == 1:
+        return deprecated_apis[0]
+    raise ValueError(f"Cannot identify deprecated API in api_call: {api_call}")
 
 
 def deprecated_call_api(sample):
-    apis = sample["deprecated api"]
-    name = sample["api_call"].partition("(")[0].strip().rstrip("\\").strip()
-    canonical = sample.get("alias dict", {}).get(name, name)
-    if canonical in apis:
-        return canonical
-    if len(apis) == 1:
-        return apis[0]
-    raise ValueError(f"Cannot identify deprecated API in api_call: {sample['api_call']}")
+    return canonical_api(sample["api_call"], sample.get("alias dict", {}), sample["deprecated api"])
 
 
 # side -> (file, accessor of the api that the sample's api_call belongs to)

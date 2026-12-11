@@ -15,31 +15,31 @@ There is no test suite, linter or build step. Dependencies: `pip install -r requ
 python build_numpy_pilot.py [--out DIR]
 
 # Rescore existing generations (no GPU, no model). Rewrites api_metrics_summary.json in that dir.
-python score_api_usage.py --input baseline_full            # or hint_full/{version,api,both}
+python score_api_usage.py --input results/baseline         # or results/{version,api,signature}, smoke/<mode>
 python score_api_usage.py --input DIR --scope all          # search the whole completion, not just the first statement
 
 # Generate + score (GPU)
-python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke
-python eval_api_choice_hints.py --mode version|api|both    # defaults: T0 T1, 100/stage, out hint_smoke/<mode>
+python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir smoke/baseline
+python eval_api_choice_hints.py --mode version|api|signature  # defaults: T0 T1, 100/stage, out smoke/<mode>
 
-# Slurm wrapper (logs/ must exist)
-sbatch run_eval_api_choice.sh [smoke [version|api|both] | full]
+# Wrapper (plain bash; #SBATCH headers only matter under Slurm). logs/ must exist
+nohup bash run_eval_api_choice.sh [smoke | full] [version|api|signature] > logs/<name>.log 2>&1 &
 ```
 
-`hint_full/` was produced by running `eval_api_choice_hints.py` with all stages and no limit (`--stages T0 … T7 --limit-per-stage 0`; a falsy limit disables limiting). After changing anything in `score_api_usage.py`, rescore all four committed runs (`baseline_full`, `hint_full/api`, `hint_full/version`, `hint_full/both`) so their `api_metrics_summary.json` stay consistent with the code.
+Full results live in `results/{baseline,version,api,signature}/` (the four experiments; `baseline` = no hint), written by `bash run_eval_api_choice.sh full [mode]` or directly by the scripts (a hint run needs `--stages T0 … T7 --limit-per-stage 0 --out-dir results/<mode>`; a falsy limit disables limiting). `results/` is currently empty: all earlier runs were deleted and are to be rerun with the current prompts. After changing anything in `score_api_usage.py`, rescore every committed run so each `api_metrics_summary.json` stays consistent with the code.
 
 ## Architecture
 
 Pipeline: `build_numpy_pilot.py` → `data/stages/*.json` → `eval_api_choice.py` (generation) → `score_api_usage.py` (metrics).
 
-- **Stage membership** (`build_numpy_pilot.py`): for each stage the target version is a milestone version from `data/migration_evolution.json`; a sample belongs to stage Ti if the mapping's effective milestone (latest milestone ≤ target) is in the sample's `versions`. Hence T7 has only U samples, and one sample appears in many stages on purpose. The train/dev/test split is computed **once** over all samples (stratified by side×mapping, grouped transitively by identical `function`/`probing_input`, greedy, seed 42) and reused across stages, so splits never leak between stages. Source files use space-separated keys (`"probing input"`, `"alias dict"`); stage files use underscores.
-- **Generation** (`eval_api_choice.py`): samples are deduplicated across stages and generated once (baseline). Prompt = `prompt_prefix(*hints)` + `probing_input`; the prefix ends with an opened ```` ```python ```` fence. Over-long prompts keep the prefix tokens and left-truncate the code. Batches are sorted by length; on CUDA OOM the batch size halves and continues.
+- **Stage membership** (`build_numpy_pilot.py`): for each stage the target version is a milestone version from `data/migration_evolution.json`; a sample belongs to stage Ti if the mapping's effective milestone (latest milestone ≤ target) is in the sample's `versions`. Hence T7 has only U samples, and one sample appears in many stages on purpose. The train/valid/test split is computed **once** over all samples (stratified by side×mapping, grouped transitively by identical `function`/`probing_input`, greedy, seed 42) and reused across stages, so splits never leak between stages. Source files use space-separated keys (`"probing input"`, `"alias dict"`); stage files use underscores.
+- **Generation** (`eval_api_choice.py`): samples are deduplicated across stages and generated once (baseline). Prompt = `prompt_prefix(hint)` + `probing_input`; the prefix is the instruction line, with the optional hint clause before its `:`, followed by an opened ```` ```python ```` fence. Over-long prompts keep the prefix tokens and left-truncate the code. Batches are sorted by length; on CUDA OOM the batch size halves and continues.
 - **Checkpoint/resume**: every batch appends to `<out-dir>/generations.partial.jsonl` keyed by `generation_key` = sha1(model, max_new_tokens, max_input_tokens, prompt). Rerunning with the same `--out-dir` skips matching entries, so any change to the prompt text or those settings invalidates prior generations.
-- **Hints** (`eval_api_choice_hints.py`) reuse `eval_api_choice` via `import eval_api_choice as base`. In `api` mode the task id is the sample id (prompt identical across stages); `version`/`both` prompts depend on the stage's target version, so task ids are `"<stage>:<sample_id>"` and generation happens per stage.
+- **Hints** (`eval_api_choice_hints.py`) reuse `eval_api_choice` via `import eval_api_choice as base`. The hint is a clause appended to the instruction: `using NumPy version 1.0` (`version`), `using the API np.product` (`api`), `using an API with one of these signatures: [np.product(...)]` (`signature`; a list because an API may have several valid call forms). The API name and signature prefix are written as the code writes them (`np.` or `numpy.`). A generation task is a (sample, prompt) pair with id `"<sample_id>:<sha1(prefix)[:8]>"`, so stages with an identical prompt share one generation (`api`: always; `signature`: when the stage's milestone has the same signatures; `version`: never). The signature hint is computed per stage from the target version via `build_numpy_pilot.effective`, because `load_samples` keeps only the first stage's row per sample. Name/alias helpers (`call_name`, `canonical_api`, `build_mappings`, `effective`) live in `build_numpy_pilot.py` and are imported by the eval scripts, which also take `SPLITS` from its `RATIOS`. Output records carry a single `hint` field (the clause). Deprecated-API signatures are `(*args, **kwargs)` from 1.15.0 (`product`), 1.20.0 (`alltrue`) and 1.25.0 (`cumproduct`), so the signature hint carries no information there and any call binds.
 - **Scoring** (`score_api_usage.py`, also called from `write_results` at the end of every eval run): `code_only` strips the completion at the closing fence (or takes the body of a re-opened fence); the first statement is parsed with `ast` (if it does not parse, e.g. a block header `if np.prod(a) > 0:` or a line ending in `\`, `CALL_RE` finds the name and `call_at` parses just that call; a call cut off before its `)` yields no node and so no signature match) and the first call whose dotted name is in the row's `alias_dict` (restricted to the pair's APIs) decides `correct_api`. `signature_match` is counted only for correct-API calls: the call's argument shape is bound with `inspect.Signature.bind` against any signature of that API at the row's `milestone` (signatures are parsed from strings in `migration_evolution.json`; `*args`/`**kwargs` succeed if some expansion binds). No code is executed. Invariant: `signature_match ≤ correct_api` per stage/side.
 
 ## Working notes
 
 - `generations.json` files are very large (hundreds of thousands of lines); inspect them with `head`/targeted `python -c` rather than reading whole.
 - `.gitattributes` forces LF for `.py` and `.sh`; JSON outputs are written with `ensure_ascii=False`, UTF-8.
-- `baseline/`, `baseline_smoke/`, `hint_smoke/`, `logs/` are gitignored; `baseline_full/` and `hint_full/` are committed results.
+- `smoke/` and `logs/` are gitignored; `results/` is committed (do not add a `baseline/` ignore rule: it would match `results/baseline/`).

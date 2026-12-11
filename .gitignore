@@ -1,6 +1,4 @@
 __pycache__/
 logs/
-baseline/
-baseline_smoke/
-hint_smoke/
+smoke/
 github/

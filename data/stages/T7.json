@@ -64034,7 +64034,7 @@
       "api_call": "np.prod(a_shape)"
     }
   ],
-  "dev": [
+  "valid": [
     {
       "api_status": "active",
       "change_evidence": false,

@@ -8,7 +8,7 @@ Finished generations are appended to generations.partial.jsonl after every batch
 interrupted run resumes where it stopped when rerun with the same --out-dir.
 
     python eval_api_choice.py --model deepseek-ai/deepseek-coder-1.3b-instruct
-    python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir baseline_smoke
+    python eval_api_choice.py --stages T0 T1 --limit-per-stage 100 --out-dir smoke/baseline
 """
 import argparse
 import hashlib
@@ -17,19 +17,20 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from build_numpy_pilot import RATIOS
+
 HERE = Path(__file__).resolve().parent
-SPLITS = ("train", "dev", "test")
+SPLITS = tuple(RATIOS)  # train, valid, test: defined once, where the split is made
 MIGRATION = HERE / "data" / "migration_evolution.json"
 CHECKPOINT = "generations.partial.jsonl"
 # `a.b.name(` that is not a method call on something else (no name char or '.' right before it)
 CALL_RE = re.compile(r"(?<![\w.])((?:\w+\.)*)(\w+)[\s\\]*\(")
 
 
-def prompt_prefix(*hint_lines):
-    """Instruction, optional hint lines, then an opening Python code fence."""
-    return ("Complete and output the next line for the following Python function:\n"
-            + "".join(f"{line}\n" for line in hint_lines)
-            + "```python\n")
+def prompt_prefix(hint=None):
+    """Instruction (with an optional trailing hint clause), then an opening Python code fence."""
+    clause = f", {hint}" if hint else ""
+    return f"Complete and output the next line for the following Python function{clause}:\n```python\n"
 
 
 def load_samples(stages_dir, stage_names, limit_per_stage):
@@ -207,7 +208,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="deepseek-ai/deepseek-coder-1.3b-instruct")
     ap.add_argument("--stages-dir", type=Path, default=HERE / "data" / "stages")
-    ap.add_argument("--out-dir", type=Path, default=HERE / "baseline")
+    ap.add_argument("--out-dir", type=Path, default=HERE / "results" / "baseline")
     ap.add_argument("--stages", nargs="+", help="only these stages, e.g. T0 T1 (default: all)")
     ap.add_argument("--limit-per-stage", type=int, help="first N samples of each stage (half O, half U)")
     ap.add_argument("--batch-size", type=int, default=16)
