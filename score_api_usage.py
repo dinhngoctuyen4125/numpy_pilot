@@ -11,9 +11,12 @@ import eval_api_choice as base
 
 
 def code_only(generated_text):
-    fenced = re.search(r"```(?:python|py)?[ \t]*\r?\n(.*?)(?:```|\Z)",
-                       generated_text, re.DOTALL | re.IGNORECASE)
-    return fenced.group(1) if fenced else generated_text
+    """Code of a completion. The prompt already opens a ```python fence, so the completion is
+    code up to the first (closing) fence; only a completion that reopens a fence first is
+    taken from inside that new block."""
+    reopened = re.match(r"\s*```(?:python|py)?[ \t]*\r?\n(.*?)(?:```|\Z)",
+                        generated_text, re.DOTALL | re.IGNORECASE)
+    return reopened.group(1) if reopened else generated_text.split("```", 1)[0]
 
 
 def dotted_name(node):
