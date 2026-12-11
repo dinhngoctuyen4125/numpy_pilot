@@ -26,7 +26,7 @@ python eval_api_choice_hints.py --mode version|api|signature  # defaults: T0 T1,
 nohup bash run_eval_api_choice.sh [smoke | full] [version|api|signature] > logs/<name>.log 2>&1 &
 ```
 
-Full results live in `results/{baseline,version,api,signature}/` (the four experiments; `baseline` = no hint), written by `bash run_eval_api_choice.sh full [mode]` or directly by the scripts (a hint run needs `--stages T0 … T7 --limit-per-stage 0 --out-dir results/<mode>`; a falsy limit disables limiting). `results/` is currently empty: all earlier runs were deleted and are to be rerun with the current prompts. After changing anything in `score_api_usage.py`, rescore every committed run so each `api_metrics_summary.json` stays consistent with the code.
+Full results live in `results/{baseline,version,api,signature}/` (the four experiments; `baseline` = no hint), written by `bash run_eval_api_choice.sh full [mode]` or directly by the scripts (a hint run needs `--stages T0 … T7 --limit-per-stage 0 --out-dir results/<mode>`; a falsy limit disables limiting). `results/` does not exist yet: all earlier runs were deleted and are to be rerun on a GPU server with the current prompts. After changing anything in `score_api_usage.py`, rescore every committed run so each `api_metrics_summary.json` stays consistent with the code.
 
 ## Architecture
 
