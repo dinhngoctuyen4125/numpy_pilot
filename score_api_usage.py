@@ -47,8 +47,23 @@ def generated_api(generated_text, aliases, scope):
     for match in base.CALL_RE.finditer(selected):
         name = match.group(1) + match.group(2)
         if name in aliases:
-            return aliases[name], None
+            return aliases[name], call_at(selected, match.start())
     return None, None
+
+
+def call_at(text, start):
+    """The call that begins at `start`, parsed on its own: a line such as `if np.prod(a) > 0:`
+    does not parse as a whole, but `np.prod(a)` does. The first `)` at which the text from
+    `start` parses closes the call; None if the call is never closed (cut off)."""
+    end = text.find(")", start)
+    while end >= 0:
+        try:
+            node = ast.parse(text[start:end + 1], mode="eval").body
+        except (SyntaxError, ValueError):
+            end = text.find(")", end + 1)
+            continue
+        return node if isinstance(node, ast.Call) else None
+    return None
 
 
 def parse_signature(signature_text):

@@ -61,7 +61,7 @@
   - `signature_match`: chỉ xét các mẫu đã đúng API. Đạt khi lời gọi bind được (theo luật gọi hàm của Python, dùng `inspect.Signature.bind`) vào ít nhất một signature của API đó tại `milestone` của mẫu.
     - Với `*xs` hoặc `**d` trong lời gọi, chỉ cần tồn tại một cách khai triển hợp lệ.
     - Không chạy code, không kiểm tra kiểu dữ liệu.
-    - Lời gọi không parse được thì không tính khớp.
+    - Nếu cả câu lệnh không parse được (ví dụ dòng mở khối `if np.prod(a) > 0:`), chỉ parse riêng lời gọi `np.prod(a)`. Lời gọi bị cắt dở, chưa đóng ngoặc, thì không tính khớp.
 
 ## Cài đặt
 - Chỉ chạy được trên GPU NVIDIA (`cuda`). Mặc định dùng bf16 trên GPU Ampere trở lên, fp16 trên GPU cũ hơn.
