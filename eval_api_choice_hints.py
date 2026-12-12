@@ -46,7 +46,7 @@ def hint_clause(mode, sample, target_version, maps):
             + ", ".join(api_signatures(sample, maps, target_version)) + "]")
 
 
-def build_tasks(samples, ids_of, targets, mode):
+def build_tasks(samples, ids_of, targets, mode, input_field="probing_input"):
     """-> (tasks {task_id: sample + prompt}, {stage: set of task ids}).
 
     A task is a (sample, prompt) pair: stages whose prompt for a sample is identical share one
@@ -65,7 +65,7 @@ def build_tasks(samples, ids_of, targets, mode):
             task_id = f"{sample_id}:{hashlib.sha1(prefix.encode('utf-8')).hexdigest()[:8]}"
             if task_id not in tasks:
                 tasks[task_id] = {**sample, "hint": clause, "prompt_prefix": prefix,
-                                  "prompt": prefix + sample["probing_input"]}
+                                  "prompt": prefix + sample[input_field]}
             task_ids_of[stage].add(task_id)
     return tasks, task_ids_of
 
@@ -75,6 +75,8 @@ def main():
     ap.add_argument("--mode", choices=("version", "api", "signature"), required=True)
     ap.add_argument("--model", default="deepseek-ai/deepseek-coder-1.3b-instruct")
     ap.add_argument("--stages-dir", type=Path, default=base.HERE / "data" / "stages")
+    ap.add_argument("--input-field", default="probing_input",
+                    help="sample field that ends the prompt (probing_input_new: in data/stages_new)")
     ap.add_argument("--stages", nargs="+", default=["T0", "T1"])
     ap.add_argument("--limit-per-stage", type=int, default=100)
     ap.add_argument("--out-dir", type=Path)
@@ -89,7 +91,7 @@ def main():
     samples, ids_of, targets = base.load_samples(args.stages_dir, args.stages, args.limit_per_stage)
     if not samples:
         raise SystemExit(f"no samples found in {args.stages_dir}")
-    tasks, task_ids_of = build_tasks(samples, ids_of, targets, args.mode)
+    tasks, task_ids_of = build_tasks(samples, ids_of, targets, args.mode, args.input_field)
     generated = base.generate(tasks, args, args.out_dir / base.CHECKPOINT)
 
     records = [{
@@ -104,7 +106,8 @@ def main():
         "prompt": sample["prompt"],
         "probing_input": sample["probing_input"],
         "api_call": sample["api_call"],
-        "generated_line": base.generated_line(generated[task_id]),
+        "generated_line": base.generated_line(generated[task_id],
+                                              base.lead_of(sample, args.input_field)),
     } for task_id, sample in tasks.items()]
 
     base.write_results(records, args.out_dir, args.stages_dir)

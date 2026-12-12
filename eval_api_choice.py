@@ -76,13 +76,21 @@ def first_statement(text):
     return "\n".join(out)
 
 
-def generated_line(text):
+def generated_line(text, lead=""):
     """The statement the model wrote for the next line. The prompt already opens a ```python
     fence, so the completion is code up to the first (closing) fence; only a completion that
-    reopens a fence first is taken from inside that new block."""
+    reopens a fence first is taken from inside that new block. `lead` is the part of the line
+    the prompt already contains (probing_input_new), put back in front of the completion."""
     reopened = re.match(r"\s*```(?:python|py)?[ \t]*\r?\n(.*?)(?:```|\Z)", text,
                         re.DOTALL | re.IGNORECASE)
-    return first_statement(reopened.group(1) if reopened else text.split("```", 1)[0])
+    if reopened:
+        return first_statement(reopened.group(1))
+    return first_statement(lead + text.split("```", 1)[0])
+
+
+def lead_of(sample, field):
+    """Text that `field` (e.g. probing_input_new) adds to probing_input: the start of the line."""
+    return sample[field][len(sample["probing_input"]):]
 
 
 def resolve_dtype(requested, compute_major):
@@ -217,6 +225,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="deepseek-ai/deepseek-coder-1.3b-instruct")
     ap.add_argument("--stages-dir", type=Path, default=HERE / "data" / "stages")
+    ap.add_argument("--input-field", default="probing_input",
+                    help="sample field that ends the prompt (probing_input_new: in data/stages_new)")
     ap.add_argument("--out-dir", type=Path, default=HERE / "results" / "baseline")
     ap.add_argument("--stages", nargs="+", help="only these stages, e.g. T0 T1 (default: all)")
     ap.add_argument("--limit-per-stage", type=int, help="first N samples of each stage (half O, half U)")
@@ -231,14 +241,14 @@ def main():
         raise SystemExit(f"no samples found in {args.stages_dir}")
     prefix = prompt_prefix()
     for s in samples.values():
-        s["prompt_prefix"], s["prompt"] = prefix, prefix + s["probing_input"]
+        s["prompt_prefix"], s["prompt"] = prefix, prefix + s[args.input_field]
     generated = generate(samples, args, args.out_dir / CHECKPOINT)
 
     records = [{
         "sample_id": i, "side": s["side"], "mapping_id": s["mapping_id"], "split": s["split"],
         "stages": [t for t, ids in ids_of.items() if i in ids],
         "api_call": s["api_call"],
-        "generated_line": generated_line(generated[i]),
+        "generated_line": generated_line(generated[i], lead_of(s, args.input_field)),
         "probing_input": s["probing_input"], "prompt": s["prompt"],
     } for i, s in samples.items()]
 
